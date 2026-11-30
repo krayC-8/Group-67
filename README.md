@@ -19,6 +19,7 @@ This is to:
  - 2. Not have 20GB of build artifacts on the repo.
  - 3. Use the quay.io/jupyter/scipy-notebook which already has all the dependencies. 
 TODO rearrange the directory structure to be more organized + jupyter directory structure should be == dev directory structure also...
+* Note: you CAN run the code locally, but results may vary. Not reccomended at all.
 
 2. 
 

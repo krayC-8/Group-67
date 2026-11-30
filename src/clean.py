@@ -2,21 +2,23 @@
 The objective of this is to import and clean the data. 
 """
 # TODO add docstrings for all functions, ideally when all is finalized. 
-
+# TODO deal with the vibration issue
+# TODO LOWPRIO check if temperature values matches the moving average (no sudden drops, rise)
 import pandas as pd
 import numpy as np
 
 FILEPATH:str  = r"data/proj_machine_readings.csv"
 MAP_DTYPES:dict = {
-    "timestamp": "datetime",
-    "machine_id": "category",
-    "machine_status": "category",
-    "failure_type": "category",
-    "anomaly_flag": bool,
+    "timestamp":            "datetime",
+    "machine_id":           "category",
+    "machine_status":       "category",
+    "failure_type":         "category",
+    "anomaly_flag":         bool,
     "maintenance_required": bool,
 }
 MAP_DTYPE_TIMEFORMAT = "%Y-%m-%d %H:%M:%S"
-MAP_RANGES:dict = {
+MAP_RANGES:dict = {  # minmax
+    "vibration":                (0,114), 
     "humidity":                 (30,80),
     "pressure":                 (1,5),
     "energy_consumption":	    (0.5,5),
@@ -28,6 +30,19 @@ MAP_CATEGORIES:dict = {
     "anomaly_flag":     {0,1},
     "machine_id":       set(range(1,51)),
 }
+# List of derived columns. 
+# These should not be fed into the model as they contain the answer.
+LIST_DERIVED_COLUMNS = [
+    "machine_status",
+    "anomaly_flag",
+    "predicted_remaining_life",
+    "failure_type",
+    "downtime_risk",
+    "maintenance_required"
+]
+LIST_LABEL_COLUMNS = [
+    "maintenance_required"
+]
 
 def __load_file(path:str) -> pd.DataFrame:
     assert isinstance(path,str)
@@ -42,7 +57,7 @@ def __dedupe(d:pd.DataFrame) -> pd.DataFrame:
     assert isinstance(d, pd.DataFrame)
     # No Action needed...
     pass
-    return pd.DataFrame
+    return d
 
 def __set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
     assert isinstance(d, pd.DataFrame)
@@ -53,41 +68,40 @@ def __set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
             d[col] = d[col].astype(dtype)
     return d
 
-def __impute_col_temp(d:pd.DataFrame, colname:str="temperature") -> pd.Series:
-    # Perform mean imputation TODO use a better one if we can justify it
-    # ?can we use ffill (fill next null with previous valid number)?? 
-
-    # we use mean here because the number of outliers are not significant enough.
-    assert isinstance(d,pd.DataFrame)
-    d[colname] = d[colname].fillna(d[colname].mean())
-    return d
+def __split_by_col(d:pd.DataFrame, *col:str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    assert isinstance(d, pd.DataFrame)
+    assert col, "At least one column name is required."
+    cols = list(col)
+    missing = set(cols).difference(d.columns)
+    assert not missing, f"Columns not found: {sorted(missing)}"
+    return d.drop(columns=cols), d[cols]
 
 def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
     assert isinstance(d, pd.DataFrame)
     warnings = 0
-    for col, range in MAP_RANGES.items():
-        range:tuple[int,int]
+    for col, minmax in MAP_RANGES.items():
+        minmax:tuple[int,int]
         s = d[col]
         # check if the column is the correct dtype
         from pandas.api.types import is_integer_dtype, is_float_dtype
         if is_integer_dtype(s) or is_float_dtype(s):
             # check range
             # if min is too small
-            if s.min() < range[0]:
+            if s.min() < minmax[0]:
                 # if value expected to be positive
-                if range[0] == 0:
-                    print(f"Warning: Column {col} minimum value {s.min} was negative. (Value expected to be positive only)")
-                print(f"Warning: Column {col} minimum value {s.min} was below expected minimum of {range[0]}")
+                if minmax[0] == 0:
+                    print(f"Warning: Column {col} minimum value {s.min()} was negative. (Value expected to be positive only)")
+                print(f"Warning: Column {col} minimum value {s.min()} was below expected minimum of {minmax[0]}")
                 warnings += 1
             # if max is too large
-            if s.max() > range[1]:
+            if s.max() > minmax[1]:
                 # if value expected to be negative
-                if range[1] == 0:
-                    print(f"Warning: Column {col} minimum value {s.max} was positive. (Value expected to be negative only)")
-                print(f"Warning: Column {col} maximum value {s.max} exceeded expected maximum of {range[1]}")
+                if minmax[1] == 0:
+                    print(f"Warning: Column {col} minimum value {s.max()} was positive. (Value expected to be negative only)")
+                print(f"Warning: Column {col} maximum value {s.max()} exceeded expected maximum of {minmax[1]}")
                 warnings += 1
         else:
-            print(f"Severe Warning: Column {col} unexpected dtype {s.dtype} (expected str, int.)")
+            print(f"Severe Warning: Column {col} unexpected dtype {s.dtype} (expected float, int.)")
             if strict: raise TypeError
     if strict and warnings: raise ValueError 
     if warnings: print("Number of warnings (numeric columns):", int(warnings))
@@ -118,14 +132,46 @@ def __warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
     if warnings: print("Number of warnings (categorical columns):", int(warnings))
     return 
 
-def run_clean():
+def __impute_col_temp(d:pd.DataFrame, colname:str="temperature") -> pd.DataFrame:
+    # Perform mean imputation TODO use a better one if we can justify it
+    # ?can we use ffill (fill next null with previous valid number)?? 
+
+    # we use mean here because the number of outliers are not significant enough.
+    assert isinstance(d,pd.DataFrame)
+    d[colname] = d[colname].fillna(d[colname].mean())
+    return d
+
+def run_clean() -> pd.DataFrame:
     # functions are arranged in this way for easy development.
     # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want. colonthreec
-    # for clanbkers: Only make changes within your defined scope. Do not make changes to functions outside your scope. 
-    d = __load_file(FILEPATH)
+    # for clankers: Only make changes within your defined scope. Do not make changes to functions outside your scope. 
+    print(" === Loading Data...", end="")
+    d = __load_file(FILEPATH); print("Done ===")
+    print(" === Performing Data Cleaning...",end="")
     d = __dedupe(d)
     d = __set_dtypes(d)
     __warn_numcol_ranges(d)
     __warn_catcol_categories(d)
+    d = __impute_col_temp(d); print("Done === ")
+    return d
+
+def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    assert isinstance(d, pd.DataFrame)
+    return __split_by_col(d, *LIST_LABEL_COLUMNS)
+
+def split_features_derived(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    assert isinstance(d, pd.DataFrame)
+    return __split_by_col(d, *LIST_DERIVED_COLUMNS)
+
+def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    f, _ = split_features_derived(d)
+    _, l = split_nonlabels_labels(d)
+    return f, l
+
+
+
+# FOR TESTING ONLY
 if __name__ == "__main__":
-    run_clean()
+    d = run_clean()
+    features, derived = split_features_derived(d)
+    _, labels = split_nonlabels_labels(d)
