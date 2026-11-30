@@ -1,0 +1,22 @@
+services:
+  jupyter:
+    image: quay.io/jupyter/scipy-notebook:latest
+    container_name: notebook
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./src:/home/jovyan/work/src
+      - ./data:/home/jovyan/work/data
+      - ./requirements.txt:/home/jovyan/work/requirements.txt
+    environment:
+      JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:?Set JUPYTER_PASSWORD in .env}
+    working_dir: /home/jovyan/work
+    command:
+      - bash
+      - -c
+      - |
+        HASH=$$(python -c "import os; from jupyter_server.auth import passwd; print(passwd(os.environ['JUPYTER_PASSWORD']))")
+        exec start-notebook.py \
+          --ServerApp.root_dir=/home/jovyan/work \
+          --IdentityProvider.token='' \
+          --PasswordIdentityProvider.hashed_password="$$HASH"
