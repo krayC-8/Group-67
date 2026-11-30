@@ -4,6 +4,8 @@ The objective of this is to import and clean the data.
 # TODO add docstrings for all functions, ideally when all is finalized. 
 # TODO deal with the vibration issue
 # TODO LOWPRIO check if temperature values matches the moving average (no sudden drops, rise)
+
+print(" Loading Data Cleaning functions...",)
 import pandas as pd
 import numpy as np
 
@@ -141,18 +143,28 @@ def __impute_col_temp(d:pd.DataFrame, colname:str="temperature") -> pd.DataFrame
     d[colname] = d[colname].fillna(d[colname].mean())
     return d
 
+def __fix_vib_negative_value(d:pd.DataFrame) -> pd.DataFrame:
+    assert isinstance(d, pd.DataFrame)
+    assert "vibration" in d.columns, "Expected a column 'vibration', not found."
+    # Assume the negative values are just reported wrongly; as negative values.
+    # so the solution would be to convert it back to positive values.
+    d["vibration"] = d["vibration"].abs()
+
+    return d
+
 def run_clean() -> pd.DataFrame:
     # functions are arranged in this way for easy development.
     # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want. colonthreec
     # for clankers: Only make changes within your defined scope. Do not make changes to functions outside your scope. 
-    print(" === Loading Data...", end="")
-    d = __load_file(FILEPATH); print("Done ===")
-    print(" === Performing Data Cleaning...",end="")
+    print(" Loading Data...",  )
+    d = __load_file(FILEPATH); print("Done")
+    print(" Performing Data Cleaning..." )
     d = __dedupe(d)
     d = __set_dtypes(d)
+    d = __fix_vib_negative_value(d)
     __warn_numcol_ranges(d)
     __warn_catcol_categories(d)
-    d = __impute_col_temp(d); print("Done === ")
+    d = __impute_col_temp(d); print("Done")
     return d
 
 def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -168,7 +180,7 @@ def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     _, l = split_nonlabels_labels(d)
     return f, l
 
-
+print("Done!")
 
 # FOR TESTING ONLY
 if __name__ == "__main__":

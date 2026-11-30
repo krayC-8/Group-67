@@ -8,6 +8,7 @@ services:
       - ./src:/home/jovyan/work/src
       - ./data:/home/jovyan/work/data
       - ./requirements.txt:/home/jovyan/work/requirements.txt
+      - ./server_requirements.txt:/home/jovyan/work/server_requirements.txt
     environment:
       JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:?Set JUPYTER_PASSWORD in .env}
     working_dir: /home/jovyan/work
@@ -15,6 +16,7 @@ services:
       - bash
       - -c
       - |
+        pip install --no-cache-dir -r /home/jovyan/work/server_requirements.txt
         HASH=$$(python -c "import os; from jupyter_server.auth import passwd; print(passwd(os.environ['JUPYTER_PASSWORD']))")
         exec start-notebook.py \
           --ServerApp.root_dir=/home/jovyan/work \

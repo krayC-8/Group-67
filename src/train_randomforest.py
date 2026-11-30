@@ -1,0 +1,43 @@
+"""
+Training pipeline for predicting maintenance_required.
+
+Model: random forest.
+"""
+
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.pipeline import Pipeline
+from sklearn.ensemble import RandomForestClassifier
+
+import utils as u
+
+
+def build_randomforest_model() -> Pipeline:
+    """One-hot encode categorical columns, pass numeric columns through, then fit a random forest."""
+    # Trees split on thresholds, so numeric columns do not need scaling.
+    preprocess = ColumnTransformer([
+        ("num", "passthrough", u.LIST_NUMERIC_FEATURES),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), u.LIST_CATEGORICAL_FEATURES),
+    ])
+    clf = RandomForestClassifier(
+        n_estimators=200,
+        min_samples_leaf=5,          # stops trees memorising single rows
+        class_weight="balanced",     # only ~20% of rows need maintenance
+        n_jobs=-1,
+        random_state=u.RANDOM_STATE,
+    )
+    return Pipeline([("preprocess", preprocess), ("clf", clf)])
+
+
+def run_train() -> Pipeline:
+    X_train, X_test, y_train, y_test = u.load_train_test()
+
+    model = build_randomforest_model()
+    model.fit(X_train, y_train)
+
+    u.evaluate(model, X_test, y_test, name="Random forest")
+    return model
+
+
+if __name__ == "__main__":
+    model = run_train()
