@@ -9,6 +9,7 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
+import data_pipeline
 import utils as u
 
 
@@ -18,8 +19,8 @@ def build_xgboost_model(scale_pos_weight:float) -> Pipeline:
     # Dense one-hot output on purpose: XGBoost reads the absent cells of a sparse matrix
     # as "missing" rather than 0, which would also hit genuine 0.0 sensor readings.
     preprocess = ColumnTransformer([
-        ("num", "passthrough", u.LIST_NUMERIC_FEATURES),
-        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), u.LIST_CATEGORICAL_FEATURES),
+        ("num", "passthrough", data_pipeline.LIST_NUMERIC_FEATURES),
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), data_pipeline.LIST_CATEGORICAL_FEATURES),
     ])
     clf = XGBClassifier(
         n_estimators=300,
@@ -34,7 +35,7 @@ def build_xgboost_model(scale_pos_weight:float) -> Pipeline:
 
 
 def run_train() -> Pipeline:
-    X_train, X_test, y_train, y_test = u.load_train_test()
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
 
     # Ratio of negatives to positives (~4 here) so missed maintenance cases cost more.
     scale_pos_weight = (y_train == 0).sum() / (y_train == 1).sum()

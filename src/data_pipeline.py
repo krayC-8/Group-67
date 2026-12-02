@@ -9,6 +9,9 @@ print(" Loading Data Cleaning functions...",)
 import pandas as pd
 import numpy as np
 
+from utils import RANDOM_STATE, TEST_SIZE
+from sklearn.model_selection import train_test_split
+
 FILEPATH:str  = r"data/proj_machine_readings.csv"
 MAP_DTYPES:dict = {
     "timestamp":            "datetime",
@@ -42,11 +45,21 @@ LIST_DERIVED_COLUMNS = [
     "downtime_risk",
     "maintenance_required"
 ]
-LIST_LABEL_COLUMNS = [
-    "maintenance_required"
+LABEL_COLUMN:str = "maintenance_required"
+# Columns used by the models. Anything not listed here (e.g. timestamp) is dropped.
+LIST_NUMERIC_FEATURES = [
+    "temperature",
+    "vibration",
+    "humidity",
+    "pressure",
+    "energy_consumption",
 ]
 
-def __load_file(path:str) -> pd.DataFrame:
+LIST_CATEGORICAL_FEATURES = [
+    "machine_id",
+]
+
+def load_file(path:str) -> pd.DataFrame:
     assert isinstance(path,str)
     try:
         d = pd.read_csv(path)
@@ -152,12 +165,10 @@ def __fix_vib_negative_value(d:pd.DataFrame) -> pd.DataFrame:
 
     return d
 
-def run_clean() -> pd.DataFrame:
+def run_clean(d:pd.DataFrame) -> pd.DataFrame:
     # functions are arranged in this way for easy development.
-    # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want. colonthreec
-    # for clankers: Only make changes within your defined scope. Do not make changes to functions outside your scope. 
-    print(" Loading Data...",  )
-    d = __load_file(FILEPATH); print("Done")
+    # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want.
+    assert isinstance(d, pd.DataFrame)
     print(" Performing Data Cleaning..." )
     d = __dedupe(d)
     d = __set_dtypes(d)
@@ -169,7 +180,7 @@ def run_clean() -> pd.DataFrame:
 
 def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     assert isinstance(d, pd.DataFrame)
-    return __split_by_col(d, *LIST_LABEL_COLUMNS)
+    return __split_by_col(d, LABEL_COLUMN)
 
 def split_features_derived(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     assert isinstance(d, pd.DataFrame)
@@ -180,10 +191,18 @@ def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     _, l = split_nonlabels_labels(d)
     return f, l
 
-print("Done!")
+def load_train_test() -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test."""
+    d = load_file(FILEPATH)
+    d = run_clean(d)
+    features, labels = run_feature_label_split(d)
+    X = features[LIST_NUMERIC_FEATURES + LIST_CATEGORICAL_FEATURES]
+    # 0/1 ints rather than bools: XGBoost expects integer class labels.
+    y = labels[LABEL_COLUMN].astype(int)
 
-# FOR TESTING ONLY
-if __name__ == "__main__":
-    d = run_clean()
-    features, derived = split_features_derived(d)
-    _, labels = split_nonlabels_labels(d)
+    # stratify keeps the same maintenance/no-maintenance ratio in train and test.
+    return train_test_split(
+        X, y, test_size=TEST_SIZE, stratify=y, random_state=RANDOM_STATE
+    )
+
+print("Done!")

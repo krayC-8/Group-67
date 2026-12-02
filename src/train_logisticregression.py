@@ -16,14 +16,15 @@ from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LogisticRegression
 
+import data_pipeline
 import utils as u
 
 
 def build_logreg_model() -> Pipeline:
     """Scale numeric columns, one-hot encode categorical columns, then fit a logistic regression."""
     preprocess = ColumnTransformer([
-        ("num", StandardScaler(), u.LIST_NUMERIC_FEATURES),
-        ("cat", OneHotEncoder(handle_unknown="ignore"), u.LIST_CATEGORICAL_FEATURES),
+        ("num", StandardScaler(), data_pipeline.LIST_NUMERIC_FEATURES),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), data_pipeline.LIST_CATEGORICAL_FEATURES),
     ])
     # class_weight="balanced": only ~20% of rows need maintenance, so without this
     # the model is biased towards predicting "no maintenance" and misses alerts.
@@ -32,7 +33,7 @@ def build_logreg_model() -> Pipeline:
 
 
 def run_train() -> Pipeline:
-    X_train, X_test, y_train, y_test = u.load_train_test()
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
 
     model = build_logreg_model()
     model.fit(X_train, y_train)
