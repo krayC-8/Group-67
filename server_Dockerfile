@@ -1,0 +1,18 @@
+FROM quay.io/jupyter/scipy-notebook:latest
+
+# System tools Claude Code relies on; mark the bind-mounted repo as safe for git.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends curl git ripgrep \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /home/jovyan/work
+USER ${NB_UID}
+
+# Server Python dependencies, installed at build time instead of on every start.
+COPY server_requirements.txt /tmp/server_requirements.txt
+RUN pip install --no-cache-dir -r /tmp/server_requirements.txt
+
+# Claude Code (native installer). The config dir is created here so the named
+# volume mounted over it is owned by jovyan, not root.
+RUN curl -fsSL https://claude.ai/install.sh | bash \
+ && mkdir -p /home/jovyan/.claude-config
+ENV PATH="/home/jovyan/.local/bin:${PATH}"

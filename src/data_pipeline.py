@@ -32,7 +32,6 @@ MAP_RANGES:dict = {  # minmax
 MAP_CATEGORIES:dict = {
     "machine_status":   {0,1,2},
     "failure_type":     {"Normal", "Vibration Issue", "Overheating", "Pressure Drop", "Electrical Fault"},
-    "anomaly_flag":     {0,1},
     "machine_id":       set(range(1,51)),
 }
 # List of derived columns. 
@@ -63,10 +62,11 @@ def load_file(path:str) -> pd.DataFrame:
     assert isinstance(path,str)
     try:
         d = pd.read_csv(path)
-    except:
-        print("Failed to load raw training data. ")
+        return d
+    except Exception as e:
+        print("Failed to load raw training data.", e)
     
-    return d
+
 
 def __dedupe(d:pd.DataFrame) -> pd.DataFrame:
     assert isinstance(d, pd.DataFrame)
@@ -175,7 +175,8 @@ def run_clean(d:pd.DataFrame) -> pd.DataFrame:
     d = __fix_vib_negative_value(d)
     __warn_numcol_ranges(d)
     __warn_catcol_categories(d)
-    d = __impute_col_temp(d); print("Done")
+    d = __impute_col_temp(d)  # FIXME MOVE THIS TO AFTER SPLITTING STEP (DATA LEAKAGE)
+    print("Done")
     return d
 
 def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:

@@ -1,0 +1,5 @@
+# Applies only to server_Dockerfile (Docker matches <Dockerfile name>.dockerignore).
+# The image only needs server_requirements.txt; the repo is bind-mounted at runtime.
+# Keeps data/ out of the build context and .env out of the image.
+*
+!server_requirements.txt

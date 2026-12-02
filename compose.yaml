@@ -1,24 +1,29 @@
 services:
   jupyter:
-    image: quay.io/jupyter/scipy-notebook:latest
+    build:
+      context: .
+      dockerfile: server_Dockerfile
     container_name: notebook
     ports:
       - "8888:8888"
     volumes:
-      - ./src:/home/jovyan/work/src
-      - ./data:/home/jovyan/work/data
-      - ./requirements.txt:/home/jovyan/work/requirements.txt
-      - ./server_requirements.txt:/home/jovyan/work/server_requirements.txt
+      # Whole repo, so tools in the container see git, README, saved_model, etc.
+      - .:/home/jovyan/work
+      # Persists Claude Code settings and login across container restarts.
+      - claude-config:/home/jovyan/.claude-config
     environment:
       JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:?Set JUPYTER_PASSWORD in .env}
+      CLAUDE_CONFIG_DIR: /home/jovyan/.claude-config
     working_dir: /home/jovyan/work
     command:
       - bash
       - -c
       - |
-        pip install --no-cache-dir -r /home/jovyan/work/server_requirements.txt
         HASH=$$(python -c "import os; from jupyter_server.auth import passwd; print(passwd(os.environ['JUPYTER_PASSWORD']))")
         exec start-notebook.py \
           --ServerApp.root_dir=/home/jovyan/work \
           --IdentityProvider.token='' \
           --PasswordIdentityProvider.hashed_password="$$HASH"
+
+volumes:
+  claude-config:
