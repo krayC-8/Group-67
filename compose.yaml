@@ -14,6 +14,8 @@ services:
     environment:
       JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:?Set JUPYTER_PASSWORD in .env}
       CLAUDE_CONFIG_DIR: /home/jovyan/.claude-config
+      # Names this developer's prompt log (prompts/<name>.jsonl); git has no user here.
+      PROMPT_LOG_DEVELOPER: ${PROMPT_LOG_DEVELOPER:-}
     working_dir: /home/jovyan/work
     command:
       - bash
