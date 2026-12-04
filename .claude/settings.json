@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/prompt_log.py\" hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
