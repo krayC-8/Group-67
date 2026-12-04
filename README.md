@@ -1,5 +1,6 @@
 # Group-67
-
+Members: Krittitee, Louis and Jincheng
+Group-67EDA.iypnb --> Krittitee
 EGT309 project repository. The project predicts machine maintenance requirements
 (`maintenance_required`) from sensor readings in `data/proj_machine_readings.csv`,
 comparing Logistic Regression, Random Forest and XGBoost models.
