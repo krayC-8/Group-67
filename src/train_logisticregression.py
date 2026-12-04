@@ -17,7 +17,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LogisticRegression
 
 import data_pipeline
-import utils as u
+import evaluate as u
 
 
 def build_logreg_model() -> Pipeline:

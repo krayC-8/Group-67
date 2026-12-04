@@ -10,6 +10,7 @@ from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
 import data_pipeline
+import evaluate
 import utils as u
 
 
@@ -43,7 +44,7 @@ def run_train() -> Pipeline:
     model = build_xgboost_model(scale_pos_weight)
     model.fit(X_train, y_train)
 
-    u.evaluate(model, X_test, y_test, name="XGBoost")
+    evaluate.evaluate(model, X_test, y_test, name="XGBoost")
     return model
 
 

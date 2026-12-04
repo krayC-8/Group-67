@@ -10,6 +10,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
 
 import data_pipeline
+import evaluate
 import utils as u
 
 
@@ -36,7 +37,7 @@ def run_train() -> Pipeline:
     model = build_randomforest_model()
     model.fit(X_train, y_train)
 
-    u.evaluate(model, X_test, y_test, name="Random forest")
+    evaluate.evaluate(model, X_test, y_test, name="Random forest")
     return model
 
 
