@@ -165,7 +165,9 @@ def __fix_vib_negative_value(d:pd.DataFrame) -> pd.DataFrame:
 
     return d
 
-def run_clean(d:pd.DataFrame) -> pd.DataFrame:
+def run_clean(d:pd.DataFrame, impute:bool=True) -> pd.DataFrame:
+    """Clean the raw data. With impute=False, missing temperatures are left as NaN
+    so a model pipeline can impute them after the train/test split (no leakage)."""
     # functions are arranged in this way for easy development.
     # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want.
     assert isinstance(d, pd.DataFrame)
@@ -175,7 +177,8 @@ def run_clean(d:pd.DataFrame) -> pd.DataFrame:
     d = __fix_vib_negative_value(d)
     __warn_numcol_ranges(d)
     __warn_catcol_categories(d)
-    d = __impute_col_temp(d)  # FIXME MOVE THIS TO AFTER SPLITTING STEP (DATA LEAKAGE)
+    if impute:
+        d = __impute_col_temp(d)  # FIXME MOVE THIS TO AFTER SPLITTING STEP (DATA LEAKAGE)
     print("Done")
     return d
 
@@ -192,10 +195,13 @@ def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     _, l = split_nonlabels_labels(d)
     return f, l
 
-def load_train_test() -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
-    """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test."""
+def load_train_test(impute:bool=True) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test.
+
+    impute=False keeps missing values as NaN, for models that impute inside their own pipeline.
+    """
     d = load_file(FILEPATH)
-    d = run_clean(d)
+    d = run_clean(d, impute=impute)
     features, labels = run_feature_label_split(d)
     X = features[LIST_NUMERIC_FEATURES + LIST_CATEGORICAL_FEATURES]
     # 0/1 ints rather than bools: XGBoost expects integer class labels.
