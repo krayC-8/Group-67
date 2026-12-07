@@ -9,58 +9,13 @@ print(" Loading Data Cleaning functions...",)
 import pandas as pd
 import numpy as np
 
-from utils import RANDOM_STATE, TEST_SIZE
+import config as cfg  # settings (file path, dtypes, ranges, features...) live in config.py
 from sklearn.model_selection import train_test_split
 
-FILEPATH:str  = r"data/proj_machine_readings.csv"
-MAP_DTYPES:dict = {
-    "timestamp":            "datetime",
-    "machine_id":           "category",
-    "machine_status":       "category",
-    "failure_type":         "category",
-    "anomaly_flag":         bool,
-    "maintenance_required": bool,
-}
-MAP_DTYPE_TIMEFORMAT = "%Y-%m-%d %H:%M:%S"
-MAP_RANGES:dict = {  # minmax
-    "vibration":                (0,114), 
-    "humidity":                 (30,80),
-    "pressure":                 (1,5),
-    "energy_consumption":	    (0.5,5),
-    "predicted_remaining_life": (1,499),
-}
-MAP_CATEGORIES:dict = {
-    "machine_status":   {0,1,2},
-    "failure_type":     {"Normal", "Vibration Issue", "Overheating", "Pressure Drop", "Electrical Fault"},
-    "machine_id":       set(range(1,51)),
-}
-# List of derived columns. 
-# These should not be fed into the model as they contain the answer.
-LIST_DERIVED_COLUMNS = [
-    "machine_status",
-    "anomaly_flag",
-    "predicted_remaining_life",
-    "failure_type",
-    "downtime_risk",
-    "maintenance_required"
-]
-LABEL_COLUMN:str = "maintenance_required"
 # Derived columns other than the label. They are outputs of the same process as the label
 # (together they reproduce it exactly, see the EDA), so using any of them as a model input
 # is target leakage.
-LEAKY_COLUMNS = frozenset(LIST_DERIVED_COLUMNS) - {LABEL_COLUMN}
-# Columns used by the models. Anything not listed here (e.g. timestamp) is dropped.
-LIST_NUMERIC_FEATURES = [
-    "temperature",
-    "vibration",
-    "humidity",
-    "pressure",
-    "energy_consumption",
-]
-
-LIST_CATEGORICAL_FEATURES = [
-    "machine_id",
-]
+LEAKY_COLUMNS = frozenset(cfg.LIST_DERIVED_COLUMNS) - {cfg.LABEL_COLUMN}
 
 def load_file(path:str) -> pd.DataFrame:
     assert isinstance(path,str)
@@ -80,9 +35,9 @@ def __dedupe(d:pd.DataFrame) -> pd.DataFrame:
 
 def __set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
     assert isinstance(d, pd.DataFrame)
-    for col, dtype in MAP_DTYPES.items():
+    for col, dtype in cfg.MAP_DTYPES.items():
         if "datetime" == dtype:
-            d[col] = pd.to_datetime(d[col], format=MAP_DTYPE_TIMEFORMAT)
+            d[col] = pd.to_datetime(d[col], format=cfg.MAP_DTYPE_TIMEFORMAT)
         else:
             d[col] = d[col].astype(dtype)
     return d
@@ -98,7 +53,7 @@ def __split_by_col(d:pd.DataFrame, *col:str) -> tuple[pd.DataFrame, pd.DataFrame
 def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
     assert isinstance(d, pd.DataFrame)
     warnings = 0
-    for col, minmax in MAP_RANGES.items():
+    for col, minmax in cfg.MAP_RANGES.items():
         minmax:tuple[int,int]
         s = d[col]
         # check if the column is the correct dtype
@@ -129,7 +84,7 @@ def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
 def __warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
     assert isinstance(d, pd.DataFrame)
     warnings = 0
-    for col, exp_st in MAP_CATEGORIES.items():
+    for col, exp_st in cfg.MAP_CATEGORIES.items():
         exp_st:set
         s = d[col]
         # check if the column is the correct dtype...
@@ -188,11 +143,11 @@ def run_clean(d:pd.DataFrame, impute:bool=True) -> pd.DataFrame:
 
 def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     assert isinstance(d, pd.DataFrame)
-    return __split_by_col(d, LABEL_COLUMN)
+    return __split_by_col(d, cfg.LABEL_COLUMN)
 
 def split_features_derived(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     assert isinstance(d, pd.DataFrame)
-    return __split_by_col(d, *LIST_DERIVED_COLUMNS)
+    return __split_by_col(d, *cfg.LIST_DERIVED_COLUMNS)
 
 def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     f, _ = split_features_derived(d)
@@ -210,16 +165,16 @@ def load_train_test(impute:bool=True) -> tuple[pd.DataFrame, pd.DataFrame, pd.Se
 
     impute=False keeps missing values as NaN, for models that impute inside their own pipeline.
     """
-    d = load_file(FILEPATH)
+    d = load_file(cfg.FILEPATH)
     d = run_clean(d, impute=impute)
     features, labels = run_feature_label_split(d)
-    X = features[LIST_NUMERIC_FEATURES + LIST_CATEGORICAL_FEATURES]
+    X = features[cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES]
     # 0/1 ints rather than bools: XGBoost expects integer class labels.
-    y = labels[LABEL_COLUMN].astype(int)
+    y = labels[cfg.LABEL_COLUMN].astype(int)
 
     # stratify keeps the same maintenance/no-maintenance ratio in train and test.
     return train_test_split(
-        X, y, test_size=TEST_SIZE, stratify=y, random_state=RANDOM_STATE
+        X, y, test_size=cfg.TEST_SIZE, stratify=y, random_state=cfg.RANDOM_STATE
     )
 
 print("Done!")

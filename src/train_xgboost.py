@@ -46,6 +46,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder
 from xgboost import XGBClassifier
 
+import config as cfg
 import data_pipeline
 import evaluate
 import utils as u
@@ -56,7 +57,7 @@ class XGBConfig:
     """All settings for the XGBoost pipeline, in one place."""
 
     # --- features ---
-    numeric_features: list[str] = field(default_factory=lambda: list(data_pipeline.LIST_NUMERIC_FEATURES))
+    numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
     # Empty by default: machine_id has no predictive signal.
     categorical_features: list[str] = field(default_factory=list)
     # Add |vibration| inside the pipeline. Off by default: data_pipeline.run_clean already
@@ -85,7 +86,7 @@ class XGBConfig:
     threshold_metric: str | None = "mcc"     # key of utils.THRESHOLD_SCORERS; None keeps 0.5
     cv_folds: int = 5
     n_jobs: int = -1
-    random_state: int = u.RANDOM_STATE
+    random_state: int = cfg.RANDOM_STATE
 
     # --- reporting / output ---
     importance_repeats: int = 5            # shuffles per feature for permutation importance
@@ -219,7 +220,7 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
         learning_rate=a.learning_rate,
         n_estimators=a.n_estimators,
         threshold_metric=None if a.threshold_metric == "none" else a.threshold_metric,
-        categorical_features=list(data_pipeline.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
+        categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
         add_abs_vibration=a.abs_vibration,
         cv_folds=a.cv_folds,
         save_model_path=a.save_model,

@@ -11,9 +11,8 @@ from sklearn.inspection import permutation_importance
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, TunedThresholdClassifierCV
 from sklearn.pipeline import Pipeline
 
+import config as cfg
 
-RANDOM_STATE:int = 67
-TEST_SIZE:float = 0.2
 
 # Metrics the decision threshold can be tuned for. Short names map to sklearn scorers.
 # Precision and recall pull in opposite directions, so the choice is a trade-off:
@@ -40,7 +39,7 @@ def tune_and_fit(
     threshold_metric:str|None="mcc",
     cv_folds:int=5,
     n_jobs:int=-1,
-    random_state:int=RANDOM_STATE,
+    random_state:int=cfg.RANDOM_STATE,
 ) -> BaseEstimator:
     """Fit a classifier using the training data only:
     1. if param_grid is given, pick hyperparameters by cross-validated tune_scoring;
@@ -84,7 +83,7 @@ def report_permutation_importance(
     y:pd.Series,
     scoring:str="average_precision",
     n_repeats:int=5,
-    random_state:int=RANDOM_STATE,
+    random_state:int=cfg.RANDOM_STATE,
 ) -> pd.DataFrame:
     """Print and return the drop in `scoring` when each input column is shuffled.
 

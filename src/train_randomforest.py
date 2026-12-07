@@ -9,6 +9,7 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
 
+import config as cfg
 import data_pipeline
 import evaluate
 import utils as u
@@ -18,15 +19,15 @@ def build_randomforest_model() -> Pipeline:
     """One-hot encode categorical columns, pass numeric columns through, then fit a random forest."""
     # Trees split on thresholds, so numeric columns do not need scaling.
     preprocess = ColumnTransformer([
-        ("num", "passthrough", data_pipeline.LIST_NUMERIC_FEATURES),
-        ("cat", OneHotEncoder(handle_unknown="ignore"), data_pipeline.LIST_CATEGORICAL_FEATURES),
+        ("num", "passthrough", cfg.LIST_NUMERIC_FEATURES),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cfg.LIST_CATEGORICAL_FEATURES),
     ])
     clf = RandomForestClassifier(
         n_estimators=200,
         min_samples_leaf=5,          # stops trees memorising single rows
         class_weight="balanced",     # only ~20% of rows need maintenance
         n_jobs=-1,
-        random_state=u.RANDOM_STATE,
+        random_state=cfg.RANDOM_STATE,
     )
     return Pipeline([("preprocess", preprocess), ("clf", clf)])
 

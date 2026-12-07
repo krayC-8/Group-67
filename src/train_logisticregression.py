@@ -37,6 +37,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, SplineTransformer, StandardScaler
 
+import config as cfg
 import data_pipeline
 import evaluate
 import utils as u
@@ -47,7 +48,7 @@ class LogRegConfig:
     """All settings for the logistic regression pipeline, in one place."""
 
     # --- features ---
-    numeric_features: list[str] = field(default_factory=lambda: list(data_pipeline.LIST_NUMERIC_FEATURES))
+    numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
     # Empty by default: machine_id has no predictive signal (see module docstring).
     categorical_features: list[str] = field(default_factory=list)
 
@@ -73,7 +74,7 @@ class LogRegConfig:
     threshold_metric: str | None = "mcc"    # key of utils.THRESHOLD_SCORERS; None keeps the 0.5 cut-off
     cv_folds: int = 5
     n_jobs: int = -1
-    random_state: int = u.RANDOM_STATE
+    random_state: int = cfg.RANDOM_STATE
 
 
 def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
@@ -165,7 +166,7 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
         spline_n_knots=a.n_knots,
         C=a.C,
         threshold_metric=None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,
-        categorical_features=list(data_pipeline.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
+        categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
         cv_folds=a.cv_folds,
     )
 

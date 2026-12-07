@@ -29,6 +29,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from xgboost import XGBClassifier
 
+import config as cfg
 import data_pipeline
 import evaluate
 import train_xgboost as tx
@@ -205,7 +206,7 @@ def main() -> None:
     save(fig, "07_feature_importance")
 
     # ---------------------------------------------------------------- 4. error analysis
-    raw = data_pipeline.run_clean(data_pipeline.load_file(data_pipeline.FILEPATH), impute=False).loc[X_test.index]
+    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False).loc[X_test.index]
     case = np.select(
         [
             (raw["temperature"] > 90) | (raw["vibration"] > 80),
@@ -239,7 +240,7 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     # Deliberately bypasses check_no_leakage to show what leaky columns would do.
-    full = data_pipeline.run_clean(data_pipeline.load_file(data_pipeline.FILEPATH), impute=False)
+    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False)
     leaky = full[config.numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
     for col in ["machine_status", "failure_type"]:
         leaky[col] = leaky[col].cat.codes
