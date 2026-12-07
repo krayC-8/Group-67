@@ -23,8 +23,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.metrics import (
-    average_precision_score, confusion_matrix, f1_score, matthews_corrcoef,
-    precision_recall_curve, precision_score, recall_score, roc_auc_score, roc_curve,
+    average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve,
 )
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from xgboost import XGBClassifier
@@ -33,7 +32,7 @@ import config as cfg
 import data_pipeline
 import evaluate
 import train_xgboost as tx
-import utils as u
+from evaluate import scores_at
 
 OUT_DIR = "docs/XGBoost"
 FIG_DIR = os.path.join(OUT_DIR, "xgboost_figures")
@@ -44,18 +43,6 @@ def save(fig: plt.Figure, name: str) -> None:
     fig.savefig(os.path.join(FIG_DIR, f"{name}.png"), dpi=110)
     plt.close(fig)
     print(f"  saved {name}.png")
-
-
-def scores_at(y: pd.Series, proba: np.ndarray, threshold: float) -> dict:
-    pred = (proba >= threshold).astype(int)
-    return {
-        "threshold": float(threshold),
-        "precision": precision_score(y, pred, zero_division=0),
-        "recall": recall_score(y, pred),
-        "f1": f1_score(y, pred),
-        "mcc": matthews_corrcoef(y, pred),
-        "flagged": int(pred.sum()),
-    }
 
 
 def main() -> None:
@@ -186,7 +173,7 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 3. feature importance
     gain = tx.report_gain_importance(model)
-    perm = u.report_permutation_importance(
+    perm = evaluate.report_permutation_importance(
         model, X_test, y_test, scoring=config.tune_scoring,
         n_repeats=config.importance_repeats, random_state=config.random_state,
     )

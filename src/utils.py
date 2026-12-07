@@ -7,7 +7,6 @@ Every model uses the same features, the same train/test split and the same evalu
 import pandas as pd
 from sklearn.base import BaseEstimator
 from sklearn.metrics import fbeta_score, make_scorer
-from sklearn.inspection import permutation_importance
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, TunedThresholdClassifierCV
 from sklearn.pipeline import Pipeline
 
@@ -45,9 +44,31 @@ def tune_and_fit(
     1. if param_grid is given, pick hyperparameters by cross-validated tune_scoring;
     2. if threshold_metric is given, pick the decision threshold that maximises it on
        out-of-fold predictions (a key of THRESHOLD_SCORERS), then refit on all of X.
+
+    Args:
+        model: Unfitted estimator, normally a preprocess+clf Pipeline. It must support
+            predict_proba (or decision_function) for threshold tuning to work.
+        X, y: Training features and binary target. Never pass test data here.
+        param_grid: GridSearchCV grid. For a Pipeline, keys use the step prefix,
+            e.g. {"clf__max_depth": [3, 6]}. None or {} skips the search.
+        tune_scoring: sklearn scorer name used to rank hyperparameter settings.
+            The default, average_precision (PR AUC), is threshold-free and suits the
+            imbalanced target.
+        threshold_metric: Key of THRESHOLD_SCORERS to tune the decision threshold for.
+            None keeps the default 0.5 cut-off.
+        cv_folds: Number of stratified folds for both the grid search and the threshold tuning.
+        n_jobs: Parallel jobs for the CV fits (-1 = all cores).
+        random_state: Seed for the fold shuffling, so runs are reproducible.
+
+    Returns:
+        The fitted model: a TunedThresholdClassifierCV wrapping the (best) estimator if
+        threshold_metric is set, otherwise the fitted estimator itself. Use
+        find_pipeline() to get at the inner Pipeline.
     """
+    # The same seeded folds are used for both stages, so each stage sees the same splits.
     cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
 
+    # Stage 1: hyperparameters. GridSearchCV refits the best setting on all of X.
     if param_grid:
         search = GridSearchCV(model, param_grid, scoring=tune_scoring, cv=cv, n_jobs=n_jobs)
         search.fit(X, y)
@@ -56,6 +77,8 @@ def tune_and_fit(
     else:
         model.fit(X, y)
 
+    # Stage 2: decision threshold. The wrapper clones the model, collects out-of-fold
+    # probabilities, picks the cut-off that maximises threshold_metric, then refits on all of X.
     if threshold_metric:
         model = TunedThresholdClassifierCV(
             model, scoring=THRESHOLD_SCORERS[threshold_metric], cv=cv, n_jobs=n_jobs
@@ -67,7 +90,21 @@ def tune_and_fit(
 
 def find_pipeline(model:BaseEstimator) -> Pipeline:
     """Return the fitted preprocess+clf Pipeline, whether `model` is the pipeline itself or a
-    wrapper from tune_and_fit (e.g. TunedThresholdClassifierCV)."""
+    wrapper from tune_and_fit (e.g. TunedThresholdClassifierCV).
+
+    Use this when you need the pipeline's internals, such as the preprocessor's output
+    feature names or the classifier's own importances (see train_xgboost.report_gain_importance).
+
+    Args:
+        model: A fitted Pipeline, or a fitted sklearn meta-estimator wrapping one.
+
+    Returns:
+        The fitted Pipeline inside `model`.
+
+    Raises:
+        TypeError: if no Pipeline is found in any of the attributes checked. Only one level
+            of wrapping is searched.
+    """
     if isinstance(model, Pipeline):
         return model
     # Fitted attributes first: TunedThresholdClassifierCV.estimator is the unfitted original.
@@ -76,27 +113,3 @@ def find_pipeline(model:BaseEstimator) -> Pipeline:
         if isinstance(inner, Pipeline):
             return inner
     raise TypeError("Could not locate the Pipeline inside the fitted model")
-
-def report_permutation_importance(
-    model:BaseEstimator,
-    X:pd.DataFrame,
-    y:pd.Series,
-    scoring:str="average_precision",
-    n_repeats:int=5,
-    random_state:int=cfg.RANDOM_STATE,
-) -> pd.DataFrame:
-    """Print and return the drop in `scoring` when each input column is shuffled.
-
-    Works on the raw input columns, so it applies to any model regardless of its
-    preprocessing (engineered columns share the score of the column they come from).
-    """
-    perm = permutation_importance(
-        model, X, y, scoring=scoring, n_repeats=n_repeats, random_state=random_state, n_jobs=1,
-    )
-    perm_df = pd.DataFrame(
-        {"perm_mean": perm.importances_mean, "perm_std": perm.importances_std}, index=X.columns,
-    ).sort_values("perm_mean", ascending=False)
-
-    print(f"\nPermutation importance (drop in test {scoring}, per input column):")
-    print(perm_df.round(4).to_string())
-    return perm_df

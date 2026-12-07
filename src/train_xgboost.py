@@ -168,7 +168,7 @@ def report_feature_importance(model: BaseEstimator, X_test: pd.DataFrame, y_test
       computed on the original input columns.
     """
     report_gain_importance(model)
-    return u.report_permutation_importance(
+    return evaluate.report_permutation_importance(
         model, X_test, y_test, scoring=config.tune_scoring,
         n_repeats=config.importance_repeats, random_state=config.random_state,
     )

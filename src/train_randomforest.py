@@ -5,6 +5,7 @@ Model: random forest.
 """
 
 from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
@@ -16,10 +17,11 @@ import utils as u
 
 
 def build_randomforest_model() -> Pipeline:
-    """One-hot encode categorical columns, pass numeric columns through, then fit a random forest."""
+    """Mean-impute numeric columns, one-hot encode categorical columns, then fit a random forest."""
     # Trees split on thresholds, so numeric columns do not need scaling.
+    # Imputing here (not in data_pipeline) means the mean is learnt from the training rows only.
     preprocess = ColumnTransformer([
-        ("num", "passthrough", cfg.LIST_NUMERIC_FEATURES),
+        ("num", SimpleImputer(strategy="mean"), cfg.LIST_NUMERIC_FEATURES),
         ("cat", OneHotEncoder(handle_unknown="ignore"), cfg.LIST_CATEGORICAL_FEATURES),
     ])
     clf = RandomForestClassifier(
@@ -33,7 +35,8 @@ def build_randomforest_model() -> Pipeline:
 
 
 def run_train() -> Pipeline:
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    # impute=False: missing values are imputed inside the pipeline, after the split.
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
 
     model = build_randomforest_model()
     model.fit(X_train, y_train)
