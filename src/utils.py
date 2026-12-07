@@ -11,7 +11,9 @@ from sklearn.metrics import (
     precision_score, recall_score, f1_score, fbeta_score,
     matthews_corrcoef, balanced_accuracy_score, make_scorer,
 )
+from sklearn.inspection import permutation_importance
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, TunedThresholdClassifierCV
+from sklearn.pipeline import Pipeline
 
 
 RANDOM_STATE:int = 67
@@ -94,3 +96,39 @@ def evaluate(model, X:pd.DataFrame, y:pd.Series, name:str="model") -> dict:
         print(f"{metric:<18} {value:.3f}")
 
     return {"model": name, **scores}
+
+def find_pipeline(model:BaseEstimator) -> Pipeline:
+    """Return the fitted preprocess+clf Pipeline, whether `model` is the pipeline itself or a
+    wrapper from tune_and_fit (e.g. TunedThresholdClassifierCV)."""
+    if isinstance(model, Pipeline):
+        return model
+    # Fitted attributes first: TunedThresholdClassifierCV.estimator is the unfitted original.
+    for attr in ("best_estimator_", "estimator_", "estimator", "base_estimator"):
+        inner = getattr(model, attr, None)
+        if isinstance(inner, Pipeline):
+            return inner
+    raise TypeError("Could not locate the Pipeline inside the fitted model")
+
+def report_permutation_importance(
+    model:BaseEstimator,
+    X:pd.DataFrame,
+    y:pd.Series,
+    scoring:str="average_precision",
+    n_repeats:int=5,
+    random_state:int=RANDOM_STATE,
+) -> pd.DataFrame:
+    """Print and return the drop in `scoring` when each input column is shuffled.
+
+    Works on the raw input columns, so it applies to any model regardless of its
+    preprocessing (engineered columns share the score of the column they come from).
+    """
+    perm = permutation_importance(
+        model, X, y, scoring=scoring, n_repeats=n_repeats, random_state=random_state, n_jobs=1,
+    )
+    perm_df = pd.DataFrame(
+        {"perm_mean": perm.importances_mean, "perm_std": perm.importances_std}, index=X.columns,
+    ).sort_values("perm_mean", ascending=False)
+
+    print(f"\nPermutation importance (drop in test {scoring}, per input column):")
+    print(perm_df.round(4).to_string())
+    return perm_df

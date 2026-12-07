@@ -45,6 +45,10 @@ LIST_DERIVED_COLUMNS = [
     "maintenance_required"
 ]
 LABEL_COLUMN:str = "maintenance_required"
+# Derived columns other than the label. They are outputs of the same process as the label
+# (together they reproduce it exactly, see the EDA), so using any of them as a model input
+# is target leakage.
+LEAKY_COLUMNS = frozenset(LIST_DERIVED_COLUMNS) - {LABEL_COLUMN}
 # Columns used by the models. Anything not listed here (e.g. timestamp) is dropped.
 LIST_NUMERIC_FEATURES = [
     "temperature",
@@ -194,6 +198,12 @@ def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     f, _ = split_features_derived(d)
     _, l = split_nonlabels_labels(d)
     return f, l
+
+def check_no_leakage(features) -> None:
+    """Refuse to train if a derived (leaky) column was configured as an input feature."""
+    leaked = LEAKY_COLUMNS.intersection(features)
+    if leaked:
+        raise ValueError(f"Target-leaking columns configured as features: {sorted(leaked)}")
 
 def load_train_test(impute:bool=True) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
     """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test.
