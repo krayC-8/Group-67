@@ -4,7 +4,7 @@ Generate the figures and numbers behind docs/LogisticRegression/LogisticRegressi
 The model is trained exactly as in train_logisticregression.py (same split, grid, threshold
 tuning), but the grid-search results, curves and error analysis are also saved for the report.
 
-Outputs:
+Outputs (folders from config.REPORT_DIRS):
     docs/LogisticRegression/logisticregression_figures/*.png    figures
     docs/LogisticRegression/logisticregression_metrics.json     every number quoted in the presentation
 
@@ -12,16 +12,13 @@ Usage (from the repository root):
     python src/logisticregression_report.py
 """
 
-import os
 from dataclasses import replace
 
 import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -31,16 +28,13 @@ import evaluate
 import report_plots as rp
 import train_logisticregression as tl
 import utils as u
-from evaluate import scores_at
 
-OUT_DIR = "docs/LogisticRegression"
-FIG_DIR = os.path.join(OUT_DIR, "logisticregression_figures")
-NAME = "Logistic regression"
+NAME = tl.NAME
 
 
 def main() -> None:
-    os.makedirs(FIG_DIR, exist_ok=True)
-    sns.set_theme(style="whitegrid")
+    """Run every section of the logistic regression report and write its figures and metrics."""
+    _, fig_dir, metrics_path = rp.start_report(NAME)
     metrics: dict = {}
 
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
@@ -72,81 +66,56 @@ def main() -> None:
     metrics["best_cv_pr_auc"] = float(search.best_score_)
     metrics["no_splines_cv_pr_auc"] = float(plain_cv.mean())
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    sns.barplot(data=grid.assign(knots=grid.n_knots.astype(str) + " knots"),
-                x="C", y="cv_pr_auc", hue="knots", ax=ax)
-    ax.axhline(plain_cv.mean(), color="red", linestyle="--",
-               label=f"No splines (straight lines) reference ({plain_cv.mean():.3f})")
     low = min(grid.cv_pr_auc.min(), plain_cv.mean())
-    ax.set_ylim(low - 0.02, grid.cv_pr_auc.max() + 0.01)
-    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {cv.n_splits} time-ordered folds)")
-    ax.set_xlabel("C (inverse regularisation strength)")
-    ax.set_ylabel("CV PR-AUC")
-    ax.legend(fontsize=8, loc="lower right")
-    rp.save(fig, FIG_DIR, "01_hyperparameter_grid_cv_pr_auc")
+    rp.plot_cv_grid(
+        grid.assign(knots=grid.n_knots.astype(str) + " knots"), x="C", hue="knots",
+        reference=plain_cv.mean(),
+        reference_label=f"No splines (straight lines) reference ({plain_cv.mean():.3f})",
+        ylim=(low - 0.02, grid.cv_pr_auc.max() + 0.01),
+        title=f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {cv.n_splits} time-ordered folds)",
+        xlabel="C (inverse regularisation strength)", fig_dir=fig_dir,
+    )
 
     # ---------------------------------------------------------------- 2. final model
     print("Final model (best params + threshold tuning) ...")
     final_config = replace(config, tune=False, **metrics["best_params"])
     model = tl.fit_model(final_config, X_train, y_train)
-    threshold = float(model.best_threshold_)
-    proba = model.predict_proba(X_test)[:, 1]
-    pred = model.predict(X_test)
-
-    test = evaluate.evaluate(model, X_test, y_test, name=NAME)
-    metrics["test"] = {k: float(v) for k, v in test.items() if k != "model"}
-    # Report only (not a headline metric): quoted in the presentation to show why accuracy misleads.
-    metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
-    metrics["threshold_cv_mcc"] = float(model.best_score_)
-    metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
-
-    metrics["confusion_matrix"] = rp.plot_confusion_matrix(y_test, pred, threshold, FIG_DIR)
-    rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR)
-    rp.plot_roc_curve(y_test, proba, metrics["test"]["roc_auc"], NAME, FIG_DIR)
-    rp.plot_threshold_tradeoff(y_test, proba, FIG_DIR, [(threshold, "Tuned (CV MCC)")])
-    rp.plot_probability_distribution(y_test, proba, threshold, FIG_DIR)
+    section, pred = rp.final_model_section(model, X_test, y_test, NAME, fig_dir)
+    metrics.update(section)
 
     # ---------------------------------------------------------------- 3. feature importance
-    # Spline coefficients are not readable one by one (20+ per feature), so importance is
+    # Spline coefficients are not readable one by one (12 per feature), so importance is
     # measured by permutation, and the shape of each effect by partial dependence.
     perm = evaluate.report_permutation_importance(
-        model, X_test, y_test, scoring=config.tune_scoring, random_state=config.random_state,
+        model, X_test, y_test, scoring=config.tune_scoring,
+        n_repeats=config.importance_repeats, random_state=config.random_state,
     )
     metrics["permutation_importance"] = perm["perm_mean"].to_dict()
 
     fig, ax = plt.subplots(figsize=(8, 5))
     rp.plot_permutation_importance(perm, ax)
-    rp.save(fig, FIG_DIR, "07_feature_importance")
+    rp.save(fig, fig_dir, "07_feature_importance")
 
-    effects = rp.plot_feature_effects(model, X_train, config.numeric_features, FIG_DIR)
-    metrics["feature_effect_range"] = {
-        col: {"min_avg_proba": min(e["avg_proba"]), "max_avg_proba": max(e["avg_proba"])}
-        for col, e in effects.items()
-    }
+    effects = rp.plot_feature_effects(model, X_train, config.numeric_features, fig_dir)
+    metrics["feature_effect_range"] = rp.effect_ranges(effects)
 
     # ---------------------------------------------------------------- 4. error analysis
-    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, FIG_DIR))
+    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, fig_dir))
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
-    leaky = rp.leaky_frame(pipe.cleaned, config.numeric_features)
     leak_model = Pipeline([
         ("preprocess", ColumnTransformer([
-            ("num", Pipeline([("impute", SimpleImputer(strategy="median")),
+            ("num", Pipeline([("impute", SimpleImputer(strategy=config.impute_strategy)),
                               ("scale", StandardScaler())]), config.numeric_features),
             ("cat", OneHotEncoder(handle_unknown="ignore"), ["machine_status", "failure_type"]),
         ], remainder=StandardScaler())),
-        ("clf", LogisticRegression(class_weight="balanced", max_iter=2000, random_state=config.random_state)),
+        ("clf", LogisticRegression(class_weight=config.class_weight, max_iter=config.max_iter,
+                                   random_state=config.random_state)),
     ])
-    leak_model.fit(leaky.loc[X_train.index], y_train)
-    leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
-    metrics["leaky_model"] = {
-        "pr_auc": average_precision_score(y_test, leak_proba),
-        "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
-    }
+    metrics["leaky_model"] = rp.leaky_model_scores(
+        leak_model, rp.leaky_frame(pipe.cleaned, config.numeric_features), pipe.split)
 
-    rp.write_metrics(metrics, os.path.join(OUT_DIR, "logisticregression_metrics.json"))
+    rp.write_metrics(metrics, metrics_path)
 
 
 if __name__ == "__main__":

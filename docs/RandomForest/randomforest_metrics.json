@@ -58,8 +58,8 @@
     {
       "min_samples_leaf": 1,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.5906643557400202,
-      "cv_std": 0.0080348440886047
+      "cv_pr_auc": 0.5906643579031852,
+      "cv_std": 0.008034845811318274
     }
   ],
   "used_setting_cv_pr_auc": 0.6102508124559128,
@@ -130,7 +130,7 @@
     },
     "vibration_magnitude": {
       "min_avg_proba": 0.39806348944135983,
-      "max_avg_proba": 0.7692277285558362
+      "max_avg_proba": 0.7692277285558363
     },
     "high_temperature_flag": {
       "min_avg_proba": 0.4000049468516777,

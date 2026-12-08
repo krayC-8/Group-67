@@ -124,8 +124,8 @@ def report_permutation_importance(
     model:BaseEstimator,
     X:pd.DataFrame,
     y:pd.Series,
-    scoring:str="average_precision",
-    n_repeats:int=5,
+    scoring:str=cfg.TUNE_SCORING,
+    n_repeats:int=cfg.IMPORTANCE_REPEATS,
     random_state:int=cfg.RANDOM_STATE,
 ) -> pd.DataFrame:
     """Print and return the drop in `scoring` when each input column is shuffled.
@@ -564,6 +564,7 @@ def run_comparison(names:list[str]|None=None, out_dir:str=cfg.COMPARISON_DIR, sh
 
 
 def parse_args(argv:list[str]|None=None) -> argparse.Namespace:
+    """Read the command-line options for the model comparison (see the module docstring)."""
     p = argparse.ArgumentParser(description="Compare the saved models on the test set.")
     p.add_argument("--models", nargs="+", choices=list(cfg.MODEL_FILES), default=None,
                    help="models to compare (default: every saved model)")

@@ -1,5 +1,6 @@
 """
-The objective of this is to import and clean the data.
+Data ingestion and cleaning: load data/proj_machine_readings.csv, clean it, engineer the
+features and split it chronologically into training and test sets.
 
 Public entry points:
     DataPipeline        load + clean + split once, then hand out the results (see the class docstring)
@@ -90,6 +91,7 @@ class DataPipeline:
         check_no_leakage(self.features)
 
     def __repr__(self) -> str:
+        """Show the settings the pipeline was created with (not the data)."""
         source = "raw=<DataFrame>" if self._raw is not None else f"path={self.path!r}"
         return (f"DataPipeline({source}, features={self.features}, "
                 f"test_size={self.test_size}, strict={self.strict})")

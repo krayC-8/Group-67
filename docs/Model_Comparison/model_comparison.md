@@ -29,9 +29,9 @@ difference to the best model (XGBoost) is taken on each one. 95% intervals:
 - XGBoost minus Rule baseline: +0.0950 [+0.0892, +0.1006]: a real difference
 
 Models evaluated:
-- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-08 22:32
-- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-08 22:35
-- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-08 22:35
+- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-09 00:08
+- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-09 00:09
+- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-09 00:10
 
 ![01_metric_comparison](figures/01_metric_comparison.png)
 

@@ -2,10 +2,11 @@
 Generate the figures and numbers behind docs/RandomForest/RandomForest_Presentation.md.
 
 The model is trained exactly as in train_randomforest.py (same split, same grid, same folds,
-decision threshold tuned by cross-validated MCC). The grid search is repeated here only to plot
-the cross-validated score of every setting in train_randomforest.PARAM_GRID.
+decision threshold tuned by cross-validated MCC). The grid search is run here to plot the
+cross-validated score of every setting in config.RANDOM_FOREST["param_grid"]; the final model
+is then fitted with the grid's best setting, as train_randomforest.py does.
 
-Outputs:
+Outputs (folders from config.REPORT_DIRS):
     docs/RandomForest/randomforest_figures/*.png    figures
     docs/RandomForest/randomforest_metrics.json     every number quoted in the presentation
 
@@ -13,14 +14,11 @@ Usage (from the repository root):
     python src/randomforest_report.py
 """
 
-import os
+from dataclasses import replace
 
-import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 
@@ -30,12 +28,11 @@ import evaluate
 import report_plots as rp
 import train_randomforest as trf
 import utils as u
-from evaluate import scores_at
 
-OUT_DIR = "docs/RandomForest"
-FIG_DIR = os.path.join(OUT_DIR, "randomforest_figures")
-NAME = "Random forest"
-SCORING = "average_precision"  # = PR AUC, the same tuning metric as the other two models
+NAME = trf.NAME
+# Leaf size of the leakage-demonstration forest. Kept small on purpose: with the leaky columns
+# the forest needs no smoothing to reach a perfect score.
+LEAKY_DEMO_LEAF_SIZE = 5
 
 
 def impurity_importance(model: Pipeline) -> pd.Series:
@@ -48,23 +45,23 @@ def impurity_importance(model: Pipeline) -> pd.Series:
 
 
 def main() -> None:
-    os.makedirs(FIG_DIR, exist_ok=True)
-    sns.set_theme(style="whitegrid")
+    """Run every section of the random forest report and write its figures and metrics."""
+    _, fig_dir, metrics_path = rp.start_report(NAME)
     metrics: dict = {}
 
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
     X_train, X_test, y_train, y_test = pipe.split
-    features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
-    cv = u.make_cv()   # the same time-ordered folds as train_randomforest.py
-    metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
+    config = trf.RFConfig()
+    cv = u.make_cv(config.cv_folds)   # the same time-ordered folds as train_randomforest.py
+    metrics["data"] = rp.data_summary(X_train, X_test, y_test, config.numeric_features)
 
     # ---------------------------------------------------------------- 1. hyperparameter grid
     # The grid train_randomforest.py searches (min_samples_leaf x machine_id), scored by CV
     # PR-AUC on the training set. Same folds, so the best setting here is the one it picks.
     print("Grid search (min_samples_leaf x machine_id) ...")
     search = GridSearchCV(
-        trf.build_randomforest_model(), trf.PARAM_GRID,
-        scoring=SCORING, cv=cv, n_jobs=1,   # the forest itself already uses every core
+        trf.build_randomforest_model(config), trf.sklearn_param_grid(config),
+        scoring=config.tune_scoring, cv=cv, n_jobs=config.n_jobs,
     ).fit(X_train, y_train)
     grid = pd.DataFrame(search.cv_results_)
     grid = pd.DataFrame({
@@ -78,80 +75,53 @@ def main() -> None:
     metrics["used_setting_cv_pr_auc"] = float(used.cv_pr_auc)
     metrics["best_setting"] = used.to_dict()
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    sns.barplot(data=grid.assign(setting="machine_id " + grid.machine_id),
-                x="min_samples_leaf", y="cv_pr_auc", hue="setting", ax=ax)
-    ax.axhline(used.cv_pr_auc, color="red", linestyle="--",
-               label=f"Chosen (leaf={used.min_samples_leaf}, machine_id {used.machine_id}) ({used.cv_pr_auc:.3f})")
-    ax.set_ylim(grid.cv_pr_auc.min() - 0.02, grid.cv_pr_auc.max() + 0.01)
-    ax.set_title(f"Cross-validated PR-AUC by Forest Setting (training set, {cv.n_splits} time-ordered folds)")
-    ax.set_xlabel("min_samples_leaf")
-    ax.set_ylabel("CV PR-AUC")
-    ax.legend(fontsize=8, loc="lower right")
-    rp.save(fig, FIG_DIR, "01_hyperparameter_grid_cv_pr_auc")
+    rp.plot_cv_grid(
+        grid.assign(setting="machine_id " + grid.machine_id), x="min_samples_leaf", hue="setting",
+        reference=used.cv_pr_auc,
+        reference_label=f"Chosen (leaf={used.min_samples_leaf}, machine_id {used.machine_id}) ({used.cv_pr_auc:.3f})",
+        ylim=(grid.cv_pr_auc.min() - 0.02, grid.cv_pr_auc.max() + 0.01),
+        title=f"Cross-validated PR-AUC by Forest Setting (training set, {cv.n_splits} time-ordered folds)",
+        xlabel="min_samples_leaf", fig_dir=fig_dir,
+    )
 
-    # ---------------------------------------------------------------- 2. final model (as trained)
-    print("Final model (as in train_randomforest.py: threshold tuned by CV MCC) ...")
-    model = trf.fit_model(X_train, y_train)
-    threshold = float(model.best_threshold_)
-    proba = model.predict_proba(X_test)[:, 1]
-    pred = model.predict(X_test)
-
-    test = evaluate.evaluate(model, X_test, y_test, name=NAME)
-    metrics["test"] = {k: float(v) for k, v in test.items() if k != "model"}
-    # Report only (not a headline metric): quoted in the presentation to show why accuracy misleads.
-    metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
-    metrics["threshold_cv_mcc"] = float(model.best_score_)
-    metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
-
-    metrics["confusion_matrix"] = rp.plot_confusion_matrix(y_test, pred, threshold, FIG_DIR)
-    rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR)
-    rp.plot_roc_curve(y_test, proba, metrics["test"]["roc_auc"], NAME, FIG_DIR)
-    rp.plot_threshold_tradeoff(y_test, proba, FIG_DIR, [(threshold, "Tuned (CV MCC)")])
-    rp.plot_probability_distribution(y_test, proba, threshold, FIG_DIR)
+    # ---------------------------------------------------------------- 2. final model
+    # The grid's best setting, fitted on all training rows, then threshold tuning: what
+    # train_randomforest.py produces, without repeating the grid search.
+    print("Final model (best setting + threshold tuning) ...")
+    final_config = replace(config, tune=False, min_samples_leaf=int(used.min_samples_leaf),
+                           use_machine_id=used.machine_id == "included")
+    model = trf.fit_model(final_config, X_train, y_train)
+    section, pred = rp.final_model_section(model, X_test, y_test, NAME, fig_dir)
+    metrics.update(section)
 
     # ---------------------------------------------------------------- 3. feature importance
     imp = impurity_importance(u.find_pipeline(model))
     perm = evaluate.report_permutation_importance(
-        model, X_test, y_test, scoring=SCORING, random_state=cfg.RANDOM_STATE,
+        model, X_test, y_test, scoring=config.tune_scoring,
+        n_repeats=config.importance_repeats, random_state=config.random_state,
     )
     metrics["impurity_importance"] = imp.sort_values(ascending=False).to_dict()
     metrics["permutation_importance"] = perm["perm_mean"].to_dict()
+    rp.plot_importance_pair(imp, "Impurity Importance (share of total, machine_id summed)",
+                            "Share of impurity decrease", perm, fig_dir)
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    g = imp.sort_values(ascending=False)
-    sns.barplot(x=g.values, y=g.index, ax=axes[0])
-    axes[0].set_title("Impurity Importance (share of total, machine_id summed)")
-    axes[0].set_xlabel("Share of impurity decrease")
-    rp.plot_permutation_importance(perm, axes[1])
-    rp.save(fig, FIG_DIR, "07_feature_importance")
-
-    effects = rp.plot_feature_effects(model, X_train, cfg.LIST_NUMERIC_FEATURES, FIG_DIR)
-    metrics["feature_effect_range"] = {
-        col: {"min_avg_proba": min(e["avg_proba"]), "max_avg_proba": max(e["avg_proba"])}
-        for col, e in effects.items()
-    }
+    effects = rp.plot_feature_effects(model, X_train, config.numeric_features, fig_dir)
+    metrics["feature_effect_range"] = rp.effect_ranges(effects)
 
     # ---------------------------------------------------------------- 4. error analysis
-    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, FIG_DIR))
+    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, fig_dir))
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
-    leaky = rp.leaky_frame(pipe.cleaned, cfg.LIST_NUMERIC_FEATURES)
     leak_model = Pipeline([
         ("impute", SimpleImputer(strategy="median")),
-        ("clf", RandomForestClassifier(n_estimators=200, min_samples_leaf=5, class_weight="balanced",
-                                       n_jobs=-1, random_state=cfg.RANDOM_STATE)),
+        ("clf", RandomForestClassifier(n_estimators=config.n_estimators, min_samples_leaf=LEAKY_DEMO_LEAF_SIZE,
+                                       class_weight=config.class_weight, n_jobs=-1,
+                                       random_state=config.random_state)),
     ])
-    leak_model.fit(leaky.loc[X_train.index], y_train)
-    leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
-    metrics["leaky_model"] = {
-        "pr_auc": average_precision_score(y_test, leak_proba),
-        "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
-    }
+    metrics["leaky_model"] = rp.leaky_model_scores(
+        leak_model, rp.leaky_frame(pipe.cleaned, cfg.LIST_NUMERIC_FEATURES), pipe.split)
 
-    rp.write_metrics(metrics, os.path.join(OUT_DIR, "randomforest_metrics.json"))
+    rp.write_metrics(metrics, metrics_path)
 
 
 if __name__ == "__main__":

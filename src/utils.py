@@ -2,9 +2,18 @@
 Shared helpers for the model training pipelines (train_*.py).
 Every model uses the same features, the same train/test split and the same evaluation
 (see evaluate.py), so their results can be compared directly.
+
+Contents:
+    TrainConfig            base class of every model's config class (shared settings)
+    add_common_args(), common_config_args()   command-line options every train script shares
+    THRESHOLD_SCORERS, error_cost()   metrics the decision threshold can be tuned for
+    make_cv(), tune_and_fit()         two-stage tuning on time-ordered folds
+    find_pipeline(), model_path(), save_model(), load_model()   model access and I/O
 """
 
+import argparse
 import os
+from dataclasses import dataclass, field
 
 import joblib
 import pandas as pd
@@ -42,7 +51,112 @@ THRESHOLD_SCORERS = {
 }
 
 
-def make_cv(cv_folds:int=5) -> TimeSeriesSplit:
+@dataclass
+class TrainConfig:
+    """Settings every model shares: input features, the two tuning stages and the output path.
+
+    Each train_*.py script subclasses this with its own model settings (defaults from that
+    model's section of config.py) and overrides `param_grid` and `save_model_path`.
+    """
+
+    # --- features ---
+    numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
+    # Empty by default: machine_id has no predictive signal (EDA section 12).
+    categorical_features: list[str] = field(default_factory=list)
+
+    # --- tuning (cross-validation on the training set only, see tune_and_fit) ---
+    tune: bool = True                           # False = skip the grid, use the single values
+    param_grid: dict = field(default_factory=dict)
+    tune_scoring: str = cfg.TUNE_SCORING
+    threshold_metric: str | None = cfg.THRESHOLD_METRIC   # None keeps the 0.5 cut-off
+    cv_folds: int = cfg.CV_FOLDS
+    n_jobs: int = cfg.N_JOBS
+    random_state: int = cfg.RANDOM_STATE
+
+    # --- reporting / output ---
+    importance_repeats: int = cfg.IMPORTANCE_REPEATS   # shuffles per column for permutation importance
+    save_model_path: str | None = None                 # None = do not save
+
+    def tuning_kwargs(self, param_grid:dict|None=None) -> dict:
+        """Keyword arguments for tune_and_fit() from these settings.
+
+        Args:
+            param_grid: The grid to search, if it needs adapting first (e.g. the random
+                forest turns use_machine_id into an encoder step). Default: self.param_grid.
+                Ignored when self.tune is False.
+        """
+        grid = self.param_grid if param_grid is None else param_grid
+        return {
+            "param_grid": grid if self.tune else None,
+            "tune_scoring": self.tune_scoring,
+            "threshold_metric": self.threshold_metric,
+            "cv_folds": self.cv_folds,
+            "n_jobs": self.n_jobs,
+        }
+
+
+def copy_grid(grid:dict) -> dict:
+    """A copy of a parameter grid from config.py, so editing a config instance's grid never
+    changes the module-level defaults."""
+    return {key: list(values) for key, values in grid.items()}
+
+
+def train_evaluate_save(name:str, config:TrainConfig, fit_model, report=None) -> BaseEstimator:
+    """The steps every train_*.py script runs: load the split, fit, evaluate on the test set, save.
+
+    Args:
+        name: The model's display name (key of cfg.MODEL_FILES), used in the printed report.
+        config: The model's settings; config.save_model_path None means do not save.
+        fit_model: The script's fit_model(config, X_train, y_train) function.
+        report: Optional extra report, called as report(model, X_test, y_test, config) after
+            the evaluation (e.g. XGBoost's feature importance).
+
+    Returns:
+        The fitted model.
+    """
+    import data_pipeline, evaluate   # imported here: only the training scripts need them
+
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    model = fit_model(config, X_train, y_train)
+    evaluate.evaluate(model, X_test, y_test, name=name)
+    if report:
+        report(model, X_test, y_test, config)
+    if config.save_model_path:
+        save_model(model, config.save_model_path)
+    return model
+
+
+def add_common_args(p:argparse.ArgumentParser, defaults:TrainConfig) -> None:
+    """Add the command-line options every train_*.py script shares to the parser `p`.
+
+    Read them back into config fields with common_config_args().
+    """
+    p.add_argument("--no-tune", action="store_true", help="skip the hyperparameter grid search")
+    p.add_argument("--threshold-metric", default=defaults.threshold_metric or "none",
+                   choices=[*THRESHOLD_SCORERS, "none"],
+                   help="metric used to tune the decision threshold; 'none' keeps 0.5")
+    p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
+    p.add_argument("--cv-folds", type=int, default=defaults.cv_folds,
+                   help="number of time-ordered cross-validation folds")
+    p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
+                   help=f"where to save the fitted model (default: {defaults.save_model_path})")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
+
+
+def common_config_args(a:argparse.Namespace) -> dict:
+    """The TrainConfig fields set by the options from add_common_args(), as keyword arguments.
+
+    --use-machine-id is left to each script, because the models encode machine_id differently.
+    """
+    return {
+        "tune": not a.no_tune,
+        "threshold_metric": None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,
+        "cv_folds": a.cv_folds,
+        "save_model_path": None if a.no_save else a.save_model,
+    }
+
+
+def make_cv(cv_folds:int=cfg.CV_FOLDS) -> TimeSeriesSplit:
     """Time-ordered cross-validation folds: each fold trains on earlier readings and
     validates on the readings right after them, never on the past.
 
@@ -59,10 +173,10 @@ def tune_and_fit(
     X:pd.DataFrame,
     y:pd.Series,
     param_grid:dict|None=None,
-    tune_scoring:str="average_precision",
-    threshold_metric:str|None="mcc",
-    cv_folds:int=5,
-    n_jobs:int=-1,
+    tune_scoring:str=cfg.TUNE_SCORING,
+    threshold_metric:str|None=cfg.THRESHOLD_METRIC,
+    cv_folds:int=cfg.CV_FOLDS,
+    n_jobs:int=cfg.N_JOBS,
 ) -> BaseEstimator:
     """Fit a classifier using the training data only:
     1. if param_grid is given, pick hyperparameters by cross-validated tune_scoring;
@@ -151,8 +265,8 @@ def save_model(model:BaseEstimator, path:str) -> None:
     scikit-learn / xgboost, so retrain after upgrading them.
     """
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    # compress=3: the random forest is ~113 MB raw (over GitHub's 100 MB file limit),
-    # ~29 MB compressed, and still saves/loads in under a second.
+    # compress=3 keeps the random forest file small (about 11 MB; GitHub refuses files over
+    # 100 MB) and still saves and loads in about a second.
     joblib.dump(model, path, compress=3)
     print(f"Model saved to {path}")
 

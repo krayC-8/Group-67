@@ -98,13 +98,78 @@ LIST_NUMERIC_FEATURES: list = [
     "temperature_missing",
 ]
 # machine_id has no signal either (EDA section 12, p = 0.24). It is still loaded so the
-# --use-machine-id options and the report checks can try it, but no model uses it by default.
+# --use-machine-id options and the random forest's grid search can try it; logistic
+# regression and XGBoost leave it out unless asked.
 LIST_CATEGORICAL_FEATURES: list = [
     "machine_id",
 ]
 
 # ---------------------------------------------------------------------------
-# Saved models and the model comparison report
+# Tuning, shared by every model (utils.tune_and_fit)
+# ---------------------------------------------------------------------------
+# Stage 1 picks hyperparameters by cross-validated TUNE_SCORING; stage 2 picks the decision
+# threshold by cross-validated THRESHOLD_METRIC. Both use CV_FOLDS time-ordered folds on the
+# training set only. Each train_*.py script can override these on its command line.
+CV_FOLDS: int = 5
+TUNE_SCORING: str = "average_precision"   # = PR AUC: ranking quality on the rare class
+THRESHOLD_METRIC: str = "mcc"             # key of utils.THRESHOLD_SCORERS; "none" keeps 0.5
+N_JOBS: int = -1                          # parallel CV fits (-1 = every core)
+IMPORTANCE_REPEATS: int = 5               # shuffles per column for permutation importance
+
+# ---------------------------------------------------------------------------
+# Model settings (defaults of each train_*.py script's config class)
+# ---------------------------------------------------------------------------
+# "param_grid" is the stage 1 grid. Its keys use sklearn's step__parameter names. With
+# tuning on (the default), the grid overrides the matching single values above it.
+
+LOGISTIC_REGRESSION: dict = {
+    "impute_strategy": "median",     # SimpleImputer strategy for missing temperatures
+    # Off: data_pipeline already supplies temperature_missing, so this would duplicate it.
+    "add_missing_indicator": False,
+    "use_splines": True,             # False = plain scaled features
+    "spline_n_knots": 20,            # more knots = more flexible curve per feature
+    "spline_degree": 3,
+    "C": 1.0,                        # inverse regularisation strength
+    "class_weight": "balanced",      # only ~20% of rows need maintenance
+    "max_iter": 2000,
+    "param_grid": {
+        "clf__C": [0.1, 1.0, 10.0],
+        "preprocess__num__splines__n_knots": [10, 20],
+    },
+}
+
+RANDOM_FOREST: dict = {
+    "n_estimators": 200,
+    "min_samples_leaf": 50,          # every leaf averages >= 50 rows: no memorising single rows
+    "class_weight": "balanced",
+    "use_machine_id": False,         # one-hot encode machine_id (only used with --no-tune)
+    "n_jobs": 1,                     # CV fits run one at a time: each forest uses every core
+    "param_grid": {
+        "clf__min_samples_leaf": [1, 5, 20, 50],
+        "use_machine_id": [False, True],   # train_randomforest.py turns this into the encoder step
+    },
+}
+
+XGBOOST: dict = {
+    # Single values, used with --no-tune. The tuned model uses the grid's best instead.
+    "n_estimators": 200,
+    "max_depth": 3,                  # shallow: the signal is per-feature thresholds
+    "learning_rate": 0.05,
+    "min_child_weight": 1.0,
+    "subsample": 1.0,
+    "colsample_bytree": 1.0,
+    "reg_lambda": 1.0,
+    "balance_classes": True,         # scale_pos_weight = negatives / positives (~4)
+    "xgb_n_jobs": 1,                 # threads per model; parallelism comes from the CV fits
+    "param_grid": {
+        "clf__max_depth": [1, 2, 3],
+        "clf__learning_rate": [0.05, 0.1],
+        "clf__n_estimators": [200, 400],
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Saved models and reports
 # ---------------------------------------------------------------------------
 # Every train_*.py script saves its fitted model here (joblib), so evaluate.py can
 # compare the models without retraining them. Paths are relative to the repository root.
@@ -115,3 +180,10 @@ MODEL_FILES: dict = {   # display name -> file inside MODEL_DIR
     "XGBoost":             "xgboost.joblib",
 }
 COMPARISON_DIR: str = "docs/Model_Comparison"   # tables and figures written by evaluate.py
+# Per-model report folders (display name -> folder), written by the *_report.py scripts.
+# Figures go in <folder>/<prefix>_figures and numbers in <folder>/<prefix>_metrics.json.
+REPORT_DIRS: dict = {
+    "Logistic regression": ("docs/LogisticRegression", "logisticregression"),
+    "Random forest":       ("docs/RandomForest", "randomforest"),
+    "XGBoost":             ("docs/XGBoost", "xgboost"),
+}

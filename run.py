@@ -39,6 +39,7 @@ def run(script: str) -> float:
 
 
 def main() -> None:
+    """Parse the options, then run the train, report and comparison steps in order."""
     p = argparse.ArgumentParser(description="Train all models and rebuild all reports.")
     p.add_argument("--skip-train", action="store_true", help="use the models already in saved_model/")
     p.add_argument("--skip-reports", action="store_true", help="skip the per-model report scripts")

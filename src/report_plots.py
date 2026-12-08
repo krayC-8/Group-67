@@ -1,9 +1,11 @@
 """
-Figures and numbers shared by the per-model report scripts
-(logisticregression_report.py, randomforest_report.py).
+Figures and numbers shared by the per-model report scripts (logisticregression_report.py,
+randomforest_report.py, xgboost_report.py).
 
-Each function draws one figure in the same style as docs/XGBoost/xgboost_figures, so the
-three model presentations can be read side by side.
+Each report trains its model exactly as its train_*.py script does, then uses these helpers
+to draw the same set of figures and collect the same metrics, so the three presentations in
+docs/<Model>/ can be read side by side. Every figure is saved as a PNG in the report's
+figures folder; every number is collected into a dict that write_metrics() saves as JSON.
 """
 
 import json
@@ -15,10 +17,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from sklearn.metrics import confusion_matrix, precision_recall_curve, roc_curve
+from sklearn.base import BaseEstimator
+from sklearn.metrics import (
+    accuracy_score, average_precision_score, confusion_matrix, precision_recall_curve,
+    roc_auc_score, roc_curve,
+)
 
 import config as cfg
 import data_pipeline
+import evaluate
 from evaluate import scores_at
 
 EXTREME = "Extreme reading (>90°C or >80 mm/s)"
@@ -26,7 +33,27 @@ HIDDEN = "Anomaly hidden by missing temperature"
 NO_SIGNAL = "No sensor signal"
 
 
+# ----------------------------------------------------------------------------- report set-up
+
+def start_report(name: str) -> tuple[str, str, str]:
+    """Create the report folders for a model and set the figure style.
+
+    Args:
+        name: The model's display name, a key of cfg.REPORT_DIRS.
+
+    Returns:
+        (out_dir, fig_dir, metrics_path): the report folder, its figures folder and the
+        path of its metrics JSON.
+    """
+    out_dir, prefix = cfg.REPORT_DIRS[name]
+    fig_dir = os.path.join(out_dir, f"{prefix}_figures")
+    os.makedirs(fig_dir, exist_ok=True)
+    sns.set_theme(style="whitegrid")
+    return out_dir, fig_dir, os.path.join(out_dir, f"{prefix}_metrics.json")
+
+
 def save(fig: plt.Figure, fig_dir: str, name: str) -> None:
+    """Save `fig` as <fig_dir>/<name>.png and close it."""
     fig.tight_layout()
     fig.savefig(os.path.join(fig_dir, f"{name}.png"), dpi=110)
     plt.close(fig)
@@ -34,20 +61,94 @@ def save(fig: plt.Figure, fig_dir: str, name: str) -> None:
 
 
 def write_metrics(metrics: dict, path: str) -> None:
+    """Write the report's numbers to `path` as indented JSON (numpy numbers become floats)."""
     with open(path, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2, default=float)
     print(f"Metrics written to {path}")
 
 
-def data_summary(X_train: pd.DataFrame, X_test: pd.DataFrame, y_test: pd.Series, features: list) -> dict:
+def data_summary(X_train: pd.DataFrame, X_test: pd.DataFrame, y_test: pd.Series, features: list,
+                 **extra) -> dict:
+    """Row counts, test positives and features used, for the report's "data" section.
+
+    Any `extra` items (e.g. XGBoost's scale_pos_weight) are added before "features".
+    """
     return {
         "train_rows": len(X_train), "test_rows": len(X_test),
         "test_positives": int(y_test.sum()), "test_positive_rate": float(y_test.mean()),
+        **extra,
         "features": features,
     }
 
 
+# ----------------------------------------------------------------------------- tuning
+
+def plot_cv_grid(grid: pd.DataFrame, x: str, hue: str, reference: float, reference_label: str,
+                 ylim: tuple[float, float], title: str, xlabel: str, fig_dir: str,
+                 file_name: str = "01_hyperparameter_grid_cv_pr_auc") -> None:
+    """Bar chart of the cross-validated PR-AUC of every grid setting, with a reference line.
+
+    Args:
+        grid: One row per setting, with a "cv_pr_auc" column, the `x` column and the `hue`
+            column (the setting's other parameters, as a label).
+        reference: Score drawn as a red dashed line (e.g. a reference model or the chosen setting).
+        ylim: y-axis limits, so the small differences between settings stay visible.
+    """
+    fig, ax = plt.subplots(figsize=(10, 5))
+    sns.barplot(data=grid, x=x, y="cv_pr_auc", hue=hue, ax=ax)
+    ax.axhline(reference, color="red", linestyle="--", label=reference_label)
+    ax.set_ylim(*ylim)
+    ax.set_title(title)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("CV PR-AUC")
+    ax.legend(fontsize=8, loc="lower right")
+    save(fig, fig_dir, file_name)
+
+
+# ----------------------------------------------------------------------------- final model
+
+def final_model_section(model: BaseEstimator, X_test: pd.DataFrame, y_test: pd.Series,
+                        name: str, fig_dir: str) -> tuple[dict, np.ndarray]:
+    """Evaluate the final (threshold-tuned) model on the test set and draw its standard figures.
+
+    Draws the confusion matrix, precision-recall curve, ROC curve, threshold trade-off and
+    probability distribution (figures 02-06).
+
+    Args:
+        model: The fitted model, a TunedThresholdClassifierCV (it has best_threshold_).
+        name: The model's display name, used in labels and the printed report.
+
+    Returns:
+        (section, pred): the metrics to add to the report ("test", "threshold_cv_mcc",
+        "at_tuned_threshold", "at_default_threshold", "confusion_matrix"), and the model's
+        0/1 test predictions.
+    """
+    threshold = float(model.best_threshold_)
+    proba = model.predict_proba(X_test)[:, 1]
+    pred = model.predict(X_test)
+
+    test = evaluate.evaluate(model, X_test, y_test, name=name)
+    section = {"test": {k: float(v) for k, v in test.items() if k != "model"}}
+    # Report only (not a headline metric): quoted in the presentations to show why accuracy misleads.
+    section["test"]["accuracy"] = float(accuracy_score(y_test, pred))
+    section["threshold_cv_mcc"] = float(model.best_score_)
+    section["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
+    section["at_default_threshold"] = scores_at(y_test, proba, 0.5)
+
+    section["confusion_matrix"] = plot_confusion_matrix(y_test, pred, threshold, fig_dir)
+    plot_pr_curve(y_test, proba, threshold, section["test"]["pr_auc"], name, fig_dir)
+    plot_roc_curve(y_test, proba, section["test"]["roc_auc"], name, fig_dir)
+    plot_threshold_tradeoff(y_test, proba, fig_dir, [(threshold, "Tuned (CV MCC)")])
+    plot_probability_distribution(y_test, proba, threshold, fig_dir)
+    return section, pred
+
+
 def plot_confusion_matrix(y_test: pd.Series, pred: np.ndarray, threshold: float, fig_dir: str) -> list:
+    """Heatmap of the test-set confusion matrix (counts and share of all rows).
+
+    Returns:
+        The matrix as a nested list [[TN, FP], [FN, TP]].
+    """
     cm = confusion_matrix(y_test, pred)
     fig, ax = plt.subplots(figsize=(6, 5))
     labels = np.array([[f"{v:,}\n({v / cm.sum() * 100:.1f}%)" for v in row] for row in cm])
@@ -62,6 +163,8 @@ def plot_confusion_matrix(y_test: pd.Series, pred: np.ndarray, threshold: float,
 
 def plot_pr_curve(y_test: pd.Series, proba: np.ndarray, threshold: float, pr_auc: float,
                   model_name: str, fig_dir: str, threshold_label: str = "Tuned threshold") -> None:
+    """Precision-recall curve with the random-classifier baseline and the operating points at
+    the model's threshold and (if different) the default 0.5."""
     prec, rec, _ = precision_recall_curve(y_test, proba)
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.plot(rec, prec, label=f"{model_name} (PR-AUC = {pr_auc:.3f})")
@@ -80,6 +183,7 @@ def plot_pr_curve(y_test: pd.Series, proba: np.ndarray, threshold: float, pr_auc
 
 
 def plot_roc_curve(y_test: pd.Series, proba: np.ndarray, roc_auc: float, model_name: str, fig_dir: str) -> None:
+    """ROC curve with the random-classifier diagonal."""
     fpr, tpr, _ = roc_curve(y_test, proba)
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.plot(fpr, tpr, label=f"{model_name} (ROC-AUC = {roc_auc:.3f})")
@@ -111,6 +215,7 @@ def plot_threshold_tradeoff(y_test: pd.Series, proba: np.ndarray, fig_dir: str,
 
 def plot_probability_distribution(y_test: pd.Series, proba: np.ndarray, threshold: float,
                                   fig_dir: str, threshold_label: str = "Tuned threshold") -> None:
+    """Histogram (log scale) of the predicted probabilities per actual class, with the threshold."""
     fig, ax = plt.subplots(figsize=(10, 5))
     sns.histplot(x=proba, hue=y_test.map({0: "No maintenance", 1: "Maintenance"}).values,
                  bins=50, element="step", stat="count", common_norm=False, ax=ax)
@@ -122,12 +227,31 @@ def plot_probability_distribution(y_test: pd.Series, proba: np.ndarray, threshol
     save(fig, fig_dir, "06_probability_distribution")
 
 
+# ----------------------------------------------------------------------------- feature importance
+
 def plot_permutation_importance(perm: pd.DataFrame, ax: plt.Axes, color=None) -> None:
+    """Horizontal bars of the drop in test PR-AUC per shuffled column, with its spread, on `ax`."""
     p = perm.sort_values("perm_mean", ascending=False)
     ax.barh(p.index, p.perm_mean, xerr=p.perm_std, color=color or sns.color_palette()[1])
     ax.invert_yaxis()
     ax.set_title("Permutation Importance (drop in test PR-AUC)")
     ax.set_xlabel("Decrease in PR-AUC when shuffled")
+
+
+def plot_importance_pair(model_importance: pd.Series, title: str, xlabel: str,
+                         perm: pd.DataFrame, fig_dir: str) -> None:
+    """Two panels: the model's own importance (e.g. gain, impurity) and permutation importance.
+
+    The left panel shows what the model *uses* during training, the right what it *needs* on
+    the test set. Saved as 07_feature_importance.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    g = model_importance.sort_values(ascending=False)
+    sns.barplot(x=g.values, y=g.index, ax=axes[0])
+    axes[0].set_title(title)
+    axes[0].set_xlabel(xlabel)
+    plot_permutation_importance(perm, axes[1])
+    save(fig, fig_dir, "07_feature_importance")
 
 
 def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: str,
@@ -139,6 +263,9 @@ def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: 
     rather than with sklearn's partial_dependence so missing temperatures in the other
     rows are passed through unchanged. 0/1 columns (the threshold flags, temperature_missing)
     are only set to 0 and 1, since values in between never occur.
+
+    Returns:
+        {feature: {"values": [...], "avg_proba": [...]}}, one curve per feature.
     """
     sample = X_train.sample(n=min(n_rows, len(X_train)), random_state=random_state)
     effects = {}
@@ -169,12 +296,25 @@ def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: 
     return effects
 
 
+def effect_ranges(effects: dict) -> dict:
+    """The lowest and highest average probability of each partial-dependence curve."""
+    return {
+        col: {"min_avg_proba": min(e["avg_proba"]), "max_avg_proba": max(e["avg_proba"])}
+        for col, e in effects.items()
+    }
+
+
+# ----------------------------------------------------------------------------- error analysis
+
 def recall_by_case(test_rows: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fig_dir: str) -> dict:
     """Split the test-set maintenance cases by whether the sensors show them, and plot recall per group.
 
     Args:
         test_rows: Every cleaned column for the test rows, in the same order as y_test and
             pred (DataPipeline.test_rows()). Needed for anomaly_flag, which the model never sees.
+
+    Returns:
+        {"recall_by_case": one record per case type, "false_positives": number of false alarms}.
     """
     raw = test_rows
     case = np.select(
@@ -212,6 +352,8 @@ def recall_by_case(test_rows: pd.DataFrame, y_test: pd.Series, pred: np.ndarray,
     }
 
 
+# ----------------------------------------------------------------------------- leakage demonstration
+
 def leaky_frame(cleaned: pd.DataFrame, numeric_features: list) -> pd.DataFrame:
     """All rows, with the sensor features plus the leaky derived columns encoded as numbers.
 
@@ -226,3 +368,27 @@ def leaky_frame(cleaned: pd.DataFrame, numeric_features: list) -> pd.DataFrame:
         leaky[col] = leaky[col].cat.codes
     leaky["anomaly_flag"] = leaky["anomaly_flag"].astype(int)
     return leaky
+
+
+def leaky_model_scores(leak_model: BaseEstimator, leaky: pd.DataFrame, split) -> dict:
+    """Fit a model on the leaky frame's training rows and score it on its test rows.
+
+    Shows what the leakage guard prevents: with the leaky columns, any model scores
+    (almost) perfectly, because those columns are part of how the label is defined.
+
+    Args:
+        leak_model: An unfitted classifier or pipeline that accepts the leaky frame.
+        leaky: leaky_frame() output, indexed like the cleaned data.
+        split: The DataPipeline split, whose row indices select the train and test rows.
+
+    Returns:
+        PR-AUC, ROC-AUC and the scores_at() metrics at the default 0.5 threshold.
+    """
+    X_train, X_test, y_train, y_test = split
+    leak_model.fit(leaky.loc[X_train.index], y_train)
+    leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
+    return {
+        "pr_auc": average_precision_score(y_test, leak_proba),
+        "roc_auc": roc_auc_score(y_test, leak_proba),
+        **scores_at(y_test, leak_proba, 0.5),
+    }
