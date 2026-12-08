@@ -17,11 +17,11 @@
 
 ## Key Takeaways
 
-1. **Test PR-AUC is 0.605**, against 0.199 for a random classifier. This is slightly below XGBoost and logistic regression (both 0.618).
-2. **Precision is 100%**: **no false alarms** among 20,000 test readings, now that the decision threshold is tuned like the other two models.
-3. **Threshold tuning is essential for this model.** At the default 0.5 it would raise **1,886 false alarms**; the tuned threshold of 0.949 removes all of them.
+1. **Test PR-AUC is 0.616**, against 0.199 for a random classifier. This is level with XGBoost and logistic regression (both 0.618).
+2. **Precision is 100%**: **no false alarms** among 20,000 test readings, with the decision threshold tuned like the other two models.
+3. **The threshold still has to be tuned, but its exact value hardly matters.** At the default 0.5 the model would raise **690 false alarms**; the tuned threshold of 0.781 removes all of them, and so would any threshold between 0.64 and 0.99.
 4. **Recall is 40.5%**, which is the ceiling: 40.5% of maintenance cases show an extreme sensor reading, and the model catches every one of them.
-5. **Temperature and the high-temperature flag** (PR-AUC drop 0.113 and 0.098) drive the predictions, followed by vibration magnitude (0.051).
+5. **The high-temperature flag** (PR-AUC drop 0.128) drives the predictions, well ahead of temperature (0.031) and vibration magnitude (0.029).
 6. **Leakage would give a perfect but meaningless 1.000**, as for the other models.
 
 ---
@@ -52,7 +52,7 @@
 |---|---|
 | Maintenance follows single-feature thresholds (> 90°C, > 80 mm/s) | **Decision trees** split on thresholds directly; no scaling needed |
 | Temperature missing at random | **Median-impute inside the pipeline**, as the EDA recommends (as accurate as the mean, and robust to outliers) |
-| Single readings can be noisy | `min_samples_leaf=5` stops trees memorising single rows |
+| Single readings can be noisy | `min_samples_leaf=50`: every leaf averages at least 50 rows, so trees cannot memorise single rows. Raised from 5 after the settings check (Section 3) |
 | 4:1 class imbalance | `class_weight="balanced"` |
 | `machine_id` has no signal | **Dropped**, as in the other two models; Section 3 checks whether it matters |
 | Accuracy is misleading | Choose the decision threshold by **cross-validated MCC** on the training set, as for the other two models |
@@ -71,19 +71,19 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 
 | min_samples_leaf | machine_id | CV PR-AUC |
 |---|---|---|
-| **50** | included | **0.610 ± 0.006** (best) |
-| 50 | excluded | 0.607 |
+| 50 | included | 0.610 ± 0.006 (best) |
+| **50** | **excluded** | **0.607 ± 0.007** ✅ (setting used) |
 | 20 | included | 0.606 |
 | 20 | excluded | 0.604 |
 | 5 | included | 0.603 |
-| **5** | **excluded** | **0.600** ✅ (setting used) |
+| 5 | excluded | 0.600 (previous setting) |
 | 1 | included | 0.597 |
 | 1 | excluded | 0.593 |
 
 **Findings**
-- **Larger leaves are better.** Averaging over more rows per leaf smooths out noise, which suits a signal made of simple thresholds. Leaf size 50 would add about 0.006 PR-AUC over the current 5.
+- **Larger leaves are better.** Averaging over more rows per leaf smooths out noise, which suits a signal made of simple thresholds. This is why the leaf size was raised from 5 to 50 (+0.006 PR-AUC). The score is still rising at 50, the largest size checked, so larger leaves may be better still.
 - **machine_id makes no real difference**: about 0.003 at every leaf size, within the fold-to-fold spread (± 0.006–0.009). This agrees with the EDA, which excludes it.
-- The setting used is reasonable but not the best. The whole range (0.593–0.610) is narrow, so the model is **not very sensitive** to these settings.
+- The whole range (0.593–0.610) is narrow, so the model is **not very sensitive** to these settings.
 
 **→ Next:** choose the probability cut-off that turns predictions into alerts.
 
@@ -97,12 +97,12 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 
 | Threshold | Precision | Recall | F1 | MCC | Alerts | False alarms |
 |---|---|---|---|---|---|---|
-| Default 0.5 | 0.508 | 0.490 | 0.499 | 0.377 | 3,836 | 1,886 |
-| **Tuned 0.949** (CV MCC = 0.595) | **1.000** | **0.405** | **0.577** | **0.594** | **1,613** | **0** |
+| Default 0.5 | 0.720 | 0.445 | 0.550 | 0.488 | 2,461 | 690 |
+| **Tuned 0.781** (CV MCC = 0.595) | **1.000** | **0.405** | **0.576** | **0.594** | **1,612** | **0** |
 
 **Findings**
-- At 0.5, **half of all alerts would be false** (1,886 of 3,836). The tuned threshold removes all of them. It misses 337 more cases, but those were caught by chance, not signal: at 0.5 the model also flags thousands of normal readings.
-- Unlike the other two models, **precision rises gradually** with the threshold (0.88 at 0.7, 0.98 at 0.8, 1.00 at 0.95), while recall falls slowly to 40.5%. The forest spreads the normal readings over a wide range of probabilities (see Section 5), so it needs a high cut-off.
+- At 0.5, **more than a quarter of all alerts would be false** (690 of 2,461). The tuned threshold removes all of them. It misses 159 more cases, but those were caught by chance, not signal: at 0.5 the model also flags hundreds of normal readings.
+- **Precision rises steeply between 0.4 and 0.6** and reaches 1.000 just above 0.6 (4 false alarms at 0.6, none from 0.64). From there to 0.99 every metric is flat, because no reading scores in that range (Section 5). The tuned 0.781 sits in the middle of this gap, so small changes to it make no difference.
 - The threshold is a **business decision**: MCC gives balanced alerts. `--threshold-metric f2` or `recall` gives recall-heavy alerts at the cost of many false alarms.
 
 **→ Next:** evaluate the final model on the untouched test set.
@@ -118,18 +118,18 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 | | Predicted: No | Predicted: Yes |
 |---|---|---|
 | **Actual: No** | 16,019 | **0** (false alarms) |
-| **Actual: Yes** | **2,368** (missed) | 1,613 |
+| **Actual: Yes** | **2,369** (missed) | 1,612 |
 
 | Metric | Score | Meaning |
 |---|---|---|
-| **PR-AUC** | **0.605** | 3.0× the random baseline (0.199) |
-| ROC-AUC | 0.708 | |
+| **PR-AUC** | **0.616** | 3.1× the random baseline (0.199) |
+| ROC-AUC | 0.726 | |
 | **Precision** | **1.000** | Every alert is real |
 | **Recall** | **0.405** | 40.5% of maintenance cases are caught |
-| F1 | 0.577 | |
+| F1 | 0.576 | |
 | F2 | 0.460 | Recall-weighted |
 | MCC | 0.594 | |
-| Balanced accuracy | 0.703 | |
+| Balanced accuracy | 0.702 | |
 | Accuracy | 0.882 | Misleading, because always predicting "no" gives 0.801 |
 
 ![Precision-recall curve](randomforest_figures/03_precision_recall_curve.png)
@@ -137,9 +137,9 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 ![Probability distribution](randomforest_figures/06_probability_distribution.png)
 
 **Findings**
-- The PR curve holds **near-perfect precision up to about 40% recall**, then drops sharply.
-- The predicted probabilities have a **small gap between 0.92 and 0.96**: 1,616 readings above it (1,613 real maintenance cases) and everything else spread **from 0 to 0.92**. One in a hundred normal readings scores above 0.73. The other two models keep all normal readings below about 0.6, which is why their thresholds are lower and less critical.
-- PR-AUC and ROC-AUC are slightly lower than for the other two models: within the mixed group, the forest ranks the rows a little less well.
+- The PR curve holds **perfect precision up to about 40% recall**, then drops sharply.
+- The predicted probabilities fall into **two clearly separated groups**: the 1,612 extreme-reading cases all score above 0.99, and every other reading, normal or maintenance, scores below 0.64. 99% of normal readings score below 0.56. Nothing falls in between, which is why the exact threshold hardly matters.
+- PR-AUC and ROC-AUC are now **level with the other two models** (PR-AUC 0.616 vs 0.618; ROC-AUC 0.726, between logistic regression's 0.723 and XGBoost's 0.727).
 
 **→ Next:** check which features the model relies on.
 
@@ -153,11 +153,11 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 
 | Feature | Impurity importance (share) | Permutation importance (PR-AUC drop) |
 |---|---|---|
-| **temperature** | **38.4%** | **0.113** |
-| **high_temperature_flag** | 15.5% | **0.098** |
-| **vibration_magnitude** | **40.1%** | **0.051** |
-| temperature_missing | 0.6% | 0.009 |
-| high_vibration_flag | 5.3% | 0.007 |
+| **high_temperature_flag** | 30.3% | **0.128** |
+| **temperature** | **35.1%** | 0.031 |
+| **vibration_magnitude** | 23.4% | 0.029 |
+| temperature_missing | 1.1% | 0.016 |
+| high_vibration_flag | 10.1% | 0.003 |
 | machine_id | not used | 0.000 |
 
 ![Learned feature effects](randomforest_figures/09_learned_feature_effects.png)
@@ -165,9 +165,9 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 The partial-dependence plot shows the average prediction as one column is changed while the others keep their real values.
 
 **Findings**
-- **The forest splits the credit between each flag and its raw reading.** Both carry the same threshold, so the trees split on either one. That is why the flags matter less here than in the other two models, and why each flag alone only lifts the average prediction to about 0.63–0.68.
-- **The two importance methods disagree.** Impurity importance ranks vibration magnitude first (40%), but shuffling it costs only 0.051 PR-AUC. Impurity importance is measured on the training data and rewards every split, including splits below the thresholds that only fit noise. Permutation importance, measured on the test set, is the reliable view.
-- Partial dependence shows **sharp steps at 90°C and 80 mm/s** (to about 0.70 and 0.80). Below the thresholds the curves wiggle between about 0.25 and 0.50. This is the noise-fitting described above, and the reason the forest's probabilities are spread widely (Section 5).
+- **The high-temperature flag carries the temperature signal.** Shuffling it costs 0.128 PR-AUC, four times as much as shuffling the raw temperature. For vibration it is the other way round: the raw magnitude matters more than its flag (0.029 vs 0.003). Each flag and its raw reading carry the same threshold, so the trees can split on either one. Each flag alone lifts the average prediction from about 0.40 to 0.66–0.72.
+- **The two importance methods disagree.** Impurity importance ranks raw temperature first (35%), but shuffling it costs only 0.031 PR-AUC. Impurity importance is measured on the training data and rewards every split, including splits below the thresholds that only fit noise. Permutation importance, measured on the test set, is the reliable view.
+- Partial dependence shows **sharp steps at 90°C and 80 mm/s** (to about 0.68 and 0.78). Below the thresholds the curves wiggle between about 0.32 and 0.48. This is the remaining noise-fitting described above, and it is why ordinary readings spread between 0.15 and 0.64 (Section 5).
 
 **→ Next:** find out which maintenance cases are missed, and why.
 
@@ -175,14 +175,14 @@ The partial-dependence plot shows the average prediction as one column is change
 
 ## 7. Error Analysis
 
-**Purpose:** Explain the 2,368 missed maintenance cases.
+**Purpose:** Explain the 2,369 missed maintenance cases.
 
 ![Recall by case type](randomforest_figures/08_recall_by_case_type.png)
 
 | Type of maintenance case (test set) | Cases | Caught | Recall |
 |---|---|---|---|
 | **Extreme reading** (> 90°C or > 80 mm/s) | 1,612 | 1,612 | **100%** |
-| Anomaly hidden by missing temperature | 199 | 1 | 0.5% |
+| Anomaly hidden by missing temperature | 199 | 0 | 0.0% |
 | No sensor signal (normal readings) | 2,170 | 0 | 0.0% |
 
 **Findings**
@@ -201,7 +201,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 | Model inputs | PR-AUC | Precision | Recall |
 |---|---|---|---|
-| Sensor features only (this model) | 0.605 | 1.000 | 0.405 |
+| Sensor features only (this model) | 0.616 | 1.000 | 0.405 |
 | Sensor features + leaky columns *(for this demonstration only)* | **1.000** | **1.000** | **1.000** |
 
 **Findings**
@@ -216,23 +216,23 @@ The partial-dependence plot shows the average prediction as one column is change
 
 | Area | Conclusion |
 |---|---|
-| Performance | PR-AUC 0.605; precision 100%; recall 40.5%, at the sensor ceiling of 40.5% |
+| Performance | PR-AUC 0.616; precision 100%; recall 40.5%, at the sensor ceiling of 40.5% |
 | Behaviour | Learns the 90°C and 80 mm/s thresholds; catches 100% of extreme-reading cases |
-| Drivers | Temperature and the high-temperature flag, then vibration magnitude |
-| Weak point | Widely spread probabilities: it needs a high, tuned threshold (0.949) to avoid false alarms |
+| Drivers | The high-temperature flag, then temperature and vibration magnitude |
+| Weak point | The largest model of the three (about 15 MB saved, vs under 0.1 MB for the others) and the slowest to check, with no gain in performance |
 | Leakage | Blocked by `check_no_leakage` for every model; a leaky model would score a meaningless 1.000 |
 
 **How to use it:** with the tuned threshold, the model is a **high-precision alert system**, like the other two. It cannot detect the roughly 60% of maintenance cases that leave no trace in temperature or vibration.
 
-**Compared with the other models:** at their tuned thresholds all three raise the same alerts, but the forest ranks readings slightly less well (PR-AUC 0.605 vs 0.618) and depends most on getting the threshold right. See the [model comparison](../Model_Comparison/model_comparison.md).
+**Compared with the other models:** at their tuned thresholds all three raise the same alerts, and since the leaf size was raised the forest ranks readings about as well as the others (PR-AUC 0.616 vs 0.618). It offers no advantage to make up for its larger file. See the [model comparison](../Model_Comparison/model_comparison.md).
 
 **Limitations**
 - The recall ceiling comes from the data, not the model. Higher recall needs **new information**, such as maintenance logs, operator reports or higher-frequency sensor data.
-- The saved model file is large (about **80 MB** compressed, close to GitHub's 100 MB file limit), because it stores 200 full trees.
+- The saved model file is about **15 MB**, because it stores 200 full trees. Leaf size 50 shrank it from about 80 MB at leaf size 5.
 - The forest's probabilities are not calibrated, which the EDA lists as a known limitation of random forests. The tuned threshold works around this for alerting.
 
 **Next steps (changes to `train_randomforest.py`)**
-1. Raise `min_samples_leaf` to 20–50, or add it to a small grid search. Larger leaves score better (Section 3), smooth the probabilities and shrink the model file.
+1. Settle the leaf size. The value of 50 is marked as temporary in `train_randomforest.py`, and Section 3 shows the score still rising at 50, so check larger leaves (for example 100 and 200) or add `min_samples_leaf` to a small grid search.
 2. Agree the alert policy with stakeholders: the balanced MCC threshold or a recall-heavy threshold.
 
 ### Reproduce
@@ -240,4 +240,5 @@ The partial-dependence plot shows the average prediction as one column is change
 ```bash
 .venv/Scripts/python.exe src/train_randomforest.py      # train, evaluate and save (threshold tuned)
 .venv/Scripts/python.exe src/randomforest_report.py     # regenerate figures and randomforest_metrics.json
+.venv/Scripts/python.exe run.py                         # or: retrain all models and rebuild every report
 ```
