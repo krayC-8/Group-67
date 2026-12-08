@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.metrics import (
-    average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve,
+    accuracy_score, average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve,
 )
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from xgboost import XGBClassifier
@@ -31,6 +31,7 @@ from xgboost import XGBClassifier
 import config as cfg
 import data_pipeline
 import evaluate
+import report_plots as rp
 import train_xgboost as tx
 from evaluate import scores_at
 
@@ -50,7 +51,7 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
     config = tx.XGBConfig()
     spw = (y_train == 0).sum() / (y_train == 1).sum()
     cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
@@ -105,6 +106,8 @@ def main() -> None:
 
     test = evaluate.evaluate(model, X_test, y_test, name="XGBoost")
     metrics["test"] = {k: float(v) for k, v in test.items() if k != "model"}
+    # Report only (not a headline metric): quoted in the presentation to show why accuracy misleads.
+    metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     metrics["threshold_cv_mcc"] = float(model.best_score_)
     metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
     metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
@@ -192,11 +195,17 @@ def main() -> None:
     axes[1].set_xlabel("Decrease in PR-AUC when shuffled")
     save(fig, "07_feature_importance")
 
+    effects = rp.plot_feature_effects(model, X_train, config.numeric_features, FIG_DIR)
+    metrics["feature_effect_range"] = {
+        col: {"min_avg_proba": min(e["avg_proba"]), "max_avg_proba": max(e["avg_proba"])}
+        for col, e in effects.items()
+    }
+
     # ---------------------------------------------------------------- 4. error analysis
-    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False).loc[X_test.index]
+    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH)).loc[X_test.index]
     case = np.select(
         [
-            (raw["temperature"] > 90) | (raw["vibration"] > 80),
+            (raw["high_temperature_flag"] == 1) | (raw["high_vibration_flag"] == 1),
             raw["temperature"].isna() & raw["anomaly_flag"],
         ],
         ["Extreme reading (>90°C or >80 mm/s)", "Anomaly hidden by missing temperature"],
@@ -227,12 +236,13 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     # Deliberately bypasses check_no_leakage to show what leaky columns would do.
-    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False)
+    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH))
     leaky = full[config.numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
     for col in ["machine_status", "failure_type"]:
         leaky[col] = leaky[col].cat.codes
     leaky["anomaly_flag"] = leaky["anomaly_flag"].astype(int)
-    leak_model = XGBClassifier(max_depth=3, n_estimators=200, learning_rate=0.05,
+    # Same class balancing as the real model, so the comparison differs only in the inputs.
+    leak_model = XGBClassifier(max_depth=3, n_estimators=200, learning_rate=0.05, scale_pos_weight=spw,
                                random_state=config.random_state, n_jobs=-1)
     leak_model.fit(leaky.loc[X_train.index], y_train)
     leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]

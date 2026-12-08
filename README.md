@@ -91,7 +91,9 @@ Notes:
 For traceability, every prompt given to Claude Code in this repository is recorded in
 `prompts/<developer>.jsonl` and committed with the code it produced. This is
 automatic: a `UserPromptSubmit` hook in `.claude/settings.json` runs
-`.claude/prompt_log.py` on each prompt, on the host and in the container.
+`.claude/prompt_log.py` on each prompt, on the host and in the container. For how the
+pipeline works inside (prompt cleaning, redaction, backfill de-duplication, failure
+behaviour), see [docs/prompt_log.md](docs/prompt_log.md).
 
 Each line is one JSON record:
 
@@ -140,7 +142,6 @@ soon.
 ## TODO
 
 - [ ] Fix the data pipeline.
-- [ ] Add feature engineering for the `timestamp` column, which is currently unused.
 - [ ] Improve the three models, or select more suitable models.
 - [ ] Implement a basic terminal-based UI and integrate it with the pipeline and models.
 - [ ] Dockerize the individual Python files.

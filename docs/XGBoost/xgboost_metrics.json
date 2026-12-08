@@ -2,183 +2,206 @@
   "data": {
     "train_rows": 80000,
     "test_rows": 20000,
-    "test_positives": 3939,
-    "test_positive_rate": 0.19695,
-    "scale_pos_weight": 4.076786394212464,
+    "test_positives": 3981,
+    "test_positive_rate": 0.19905,
+    "scale_pos_weight": 4.090353779587681,
     "features": [
       "temperature",
-      "vibration",
-      "humidity",
-      "pressure",
-      "energy_consumption"
+      "vibration_magnitude",
+      "high_temperature_flag",
+      "high_vibration_flag",
+      "temperature_missing"
     ]
   },
   "grid": [
     {
-      "max_depth": 3,
-      "learning_rate": 0.05,
-      "n_estimators": 200,
-      "cv_pr_auc": 0.6129947050456694,
-      "cv_std": 0.004767014829352218
-    },
-    {
-      "max_depth": 1,
-      "learning_rate": 0.1,
-      "n_estimators": 400,
-      "cv_pr_auc": 0.6125819811261136,
-      "cv_std": 0.00481873267491981
-    },
-    {
-      "max_depth": 2,
-      "learning_rate": 0.05,
-      "n_estimators": 400,
-      "cv_pr_auc": 0.6123843508545859,
-      "cv_std": 0.005016153264384974
-    },
-    {
       "max_depth": 2,
       "learning_rate": 0.1,
-      "n_estimators": 200,
-      "cv_pr_auc": 0.6121679708352048,
-      "cv_std": 0.004883957830918937
+      "n_estimators": 400,
+      "cv_pr_auc": 0.6107960590968585,
+      "cv_std": 0.006624756909718803
     },
     {
       "max_depth": 3,
       "learning_rate": 0.05,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6120474046058622,
-      "cv_std": 0.004538494613587004
+      "cv_pr_auc": 0.6104650195669425,
+      "cv_std": 0.006860687432922741
+    },
+    {
+      "max_depth": 2,
+      "learning_rate": 0.05,
+      "n_estimators": 400,
+      "cv_pr_auc": 0.6103841150541839,
+      "cv_std": 0.006308311713797238
     },
     {
       "max_depth": 3,
       "learning_rate": 0.1,
       "n_estimators": 200,
-      "cv_pr_auc": 0.6120404782095956,
-      "cv_std": 0.004376395645512244
+      "cv_pr_auc": 0.6103550532764439,
+      "cv_std": 0.007323646720297155
     },
     {
       "max_depth": 2,
       "learning_rate": 0.1,
-      "n_estimators": 400,
-      "cv_pr_auc": 0.6108273885737472,
-      "cv_std": 0.005041416848885164
-    },
-    {
-      "max_depth": 2,
-      "learning_rate": 0.05,
       "n_estimators": 200,
-      "cv_pr_auc": 0.6107024668303134,
-      "cv_std": 0.004251034193282702
+      "cv_pr_auc": 0.6101461304100421,
+      "cv_std": 0.006509951457828977
     },
     {
       "max_depth": 3,
       "learning_rate": 0.1,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6098298092092855,
-      "cv_std": 0.00483035390593244
+      "cv_pr_auc": 0.6095679503359951,
+      "cv_std": 0.006916896695795449
+    },
+    {
+      "max_depth": 3,
+      "learning_rate": 0.05,
+      "n_estimators": 200,
+      "cv_pr_auc": 0.6084564879333413,
+      "cv_std": 0.0064923178021738335
+    },
+    {
+      "max_depth": 1,
+      "learning_rate": 0.1,
+      "n_estimators": 400,
+      "cv_pr_auc": 0.6052908347531363,
+      "cv_std": 0.00596423405889609
+    },
+    {
+      "max_depth": 2,
+      "learning_rate": 0.05,
+      "n_estimators": 200,
+      "cv_pr_auc": 0.6040461811505096,
+      "cv_std": 0.007744005699509434
     },
     {
       "max_depth": 1,
       "learning_rate": 0.05,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6079751286311634,
-      "cv_std": 0.0038793161590166643
+      "cv_pr_auc": 0.5999265380816545,
+      "cv_std": 0.008505403457078202
     },
     {
       "max_depth": 1,
       "learning_rate": 0.1,
       "n_estimators": 200,
-      "cv_pr_auc": 0.60756242355222,
-      "cv_std": 0.003811608163852782
+      "cv_pr_auc": 0.5998351907178815,
+      "cv_std": 0.00850352520130352
     },
     {
       "max_depth": 1,
       "learning_rate": 0.05,
       "n_estimators": 200,
-      "cv_pr_auc": 0.5636851529457714,
-      "cv_std": 0.004342532065805404
+      "cv_pr_auc": 0.560998101037687,
+      "cv_std": 0.007192838841288252
     }
   ],
   "best_params": {
-    "learning_rate": 0.05,
-    "max_depth": 3,
-    "n_estimators": 200
+    "learning_rate": 0.1,
+    "max_depth": 2,
+    "n_estimators": 400
   },
-  "best_cv_pr_auc": 0.6129947050456694,
-  "depth6_cv_pr_auc": 0.6100050908705743,
+  "best_cv_pr_auc": 0.6107960590968585,
+  "depth6_cv_pr_auc": 0.6105501690002615,
   "test": {
-    "pr_auc": 0.615745683836045,
-    "roc_auc": 0.7236531929811449,
-    "recall": 0.40467123635440466,
-    "precision": 0.9943855271366189,
-    "f1": 0.5752435943702634,
-    "f2": 0.4591278299441212,
-    "mcc": 0.5918880223674235,
-    "balanced_accuracy": 0.702055436370341
+    "pr_auc": 0.6182547521765558,
+    "roc_auc": 0.7267732212433806,
+    "recall": 0.40517457925144434,
+    "precision": 1.0,
+    "f1": 0.5766893099749731,
+    "f2": 0.4598848149626504,
+    "mcc": 0.5941325655671378,
+    "balanced_accuracy": 0.7025872896257221,
+    "accuracy": 0.8816
   },
-  "threshold_cv_mcc": 0.5890474620133062,
+  "threshold_cv_mcc": 0.5953337473689204,
   "at_tuned_threshold": {
-    "threshold": 0.8557955026626587,
-    "precision": 0.9943855271366189,
-    "recall": 0.40467123635440466,
-    "f1": 0.5752435943702634,
-    "mcc": 0.5918880223674235,
-    "flagged": 1603
+    "threshold": 0.6030540466308594,
+    "precision": 1.0,
+    "recall": 0.40517457925144434,
+    "f1": 0.5766893099749731,
+    "mcc": 0.5941325655671378,
+    "flagged": 1613
   },
   "at_default_threshold": {
     "threshold": 0.5,
-    "precision": 0.944153577661431,
-    "recall": 0.412033511043412,
-    "f1": 0.5737009544008483,
-    "mcc": 0.5761394595422332,
-    "flagged": 1719
+    "precision": 0.9884075655887736,
+    "recall": 0.4069329314242653,
+    "f1": 0.5765124555160143,
+    "mcc": 0.5906514758672808,
+    "flagged": 1639
   },
   "confusion_matrix": [
     [
-      16052,
-      9
+      16019,
+      0
     ],
     [
-      2345,
-      1594
+      2368,
+      1613
     ]
   ],
   "gain_importance": {
-    "temperature": 0.639680390793864,
-    "vibration": 0.3374714174323877,
-    "humidity": 0.008373641434099926,
-    "pressure": 0.007261404237449307,
-    "energy_consumption": 0.007213146102199112
+    "high_temperature_flag": 0.6708671280558679,
+    "high_vibration_flag": 0.3192692702176613,
+    "temperature": 0.008101282777081985,
+    "vibration_magnitude": 0.0017623189493888296,
+    "temperature_missing": 0.0
   },
   "permutation_importance": {
-    "temperature": 0.37505762235740586,
-    "vibration": 0.09077398967748344,
-    "humidity": 8.991177483417268e-05,
-    "machine_id": 0.0,
-    "energy_consumption": -0.000806666354528196,
-    "pressure": -0.001222197819557258
+    "high_temperature_flag": 0.20488498823969375,
+    "high_vibration_flag": 0.0772706639193493,
+    "temperature": 0.024250108534842663,
+    "vibration_magnitude": 0.0011492176194626725,
+    "temperature_missing": 0.0,
+    "machine_id": 0.0
+  },
+  "feature_effect_range": {
+    "temperature": {
+      "min_avg_proba": 0.37099018692970276,
+      "max_avg_proba": 0.5384334921836853
+    },
+    "vibration_magnitude": {
+      "min_avg_proba": 0.3831099271774292,
+      "max_avg_proba": 0.4547680616378784
+    },
+    "high_temperature_flag": {
+      "min_avg_proba": 0.39074957370758057,
+      "max_avg_proba": 0.9998732209205627
+    },
+    "high_vibration_flag": {
+      "min_avg_proba": 0.40670159459114075,
+      "max_avg_proba": 0.9998501539230347
+    },
+    "temperature_missing": {
+      "min_avg_proba": 0.41850847005844116,
+      "max_avg_proba": 0.41850847005844116
+    }
   },
   "recall_by_case": [
     {
       "case": "Extreme reading (>90\u00b0C or >80 mm/s)",
-      "maintenance_cases": 1604,
-      "caught": 1592,
-      "recall": 0.9925187032418953
+      "maintenance_cases": 1612,
+      "caught": 1612,
+      "recall": 1.0
     },
     {
       "case": "Anomaly hidden by missing temperature",
-      "maintenance_cases": 192,
-      "caught": 1,
-      "recall": 0.005208333333333333
+      "maintenance_cases": 199,
+      "caught": 0,
+      "recall": 0.0
     },
     {
       "case": "No sensor signal",
-      "maintenance_cases": 2143,
+      "maintenance_cases": 2170,
       "caught": 1,
-      "recall": 0.0004666355576294914
+      "recall": 0.0004608294930875576
     }
   ],
-  "false_positives": 9,
+  "false_positives": 0,
   "leaky_model": {
     "pr_auc": 1.0,
     "roc_auc": 1.0,
@@ -187,6 +210,6 @@
     "recall": 1.0,
     "f1": 1.0,
     "mcc": 1.0,
-    "flagged": 3939
+    "flagged": 3981
   }
 }

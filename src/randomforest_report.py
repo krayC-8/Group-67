@@ -1,10 +1,9 @@
 """
 Generate the figures and numbers behind docs/RandomForest/RandomForest_Presentation.md.
 
-The model is trained exactly as in train_randomforest.py (same split, same settings, default
-0.5 threshold). Two checks are added for the report only, without changing the saved model:
-a cross-validated sweep of min_samples_leaf with and without machine_id, and the threshold
-that cross-validated MCC tuning would pick.
+The model is trained exactly as in train_randomforest.py (same split, same settings, decision
+threshold tuned by cross-validated MCC). One check is added for the report only, without
+changing the saved model: a cross-validated sweep of min_samples_leaf with and without machine_id.
 
 Outputs:
     docs/RandomForest/randomforest_figures/*.png    figures
@@ -19,11 +18,10 @@ import os
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
-from sklearn.base import clone
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import average_precision_score, roc_auc_score
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, TunedThresholdClassifierCV
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
@@ -56,13 +54,13 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
-    features = cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
     cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=cfg.RANDOM_STATE)
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
 
     # ---------------------------------------------------------------- 1. settings check
-    # train_randomforest.py uses fixed settings (min_samples_leaf=5, machine_id included).
+    # train_randomforest.py uses fixed settings (machine_id excluded; leaf size read from the model).
     # This sweep checks them by CV PR-AUC on the training set; it does not change the model.
     print("Settings check (min_samples_leaf x machine_id) ...")
     search = GridSearchCV(
@@ -78,7 +76,8 @@ def main() -> None:
         "cv_pr_auc": grid["mean_test_score"],
         "cv_std": grid["std_test_score"],
     }).sort_values("cv_pr_auc", ascending=False)
-    used = grid[(grid.min_samples_leaf == 5) & (grid.machine_id == "included")].iloc[0]
+    used_leaf = trf.build_randomforest_model().named_steps["clf"].min_samples_leaf
+    used = grid[(grid.min_samples_leaf == used_leaf) & (grid.machine_id == "excluded")].iloc[0]
     metrics["grid"] = grid.to_dict(orient="records")
     metrics["used_setting_cv_pr_auc"] = float(used.cv_pr_auc)
     metrics["best_setting"] = grid.iloc[0].to_dict()
@@ -87,7 +86,7 @@ def main() -> None:
     sns.barplot(data=grid.assign(setting="machine_id " + grid.machine_id),
                 x="min_samples_leaf", y="cv_pr_auc", hue="setting", ax=ax)
     ax.axhline(used.cv_pr_auc, color="red", linestyle="--",
-               label=f"Setting used (leaf=5, machine_id included) ({used.cv_pr_auc:.3f})")
+               label=f"Setting used (leaf={used_leaf}, machine_id excluded) ({used.cv_pr_auc:.3f})")
     ax.set_ylim(grid.cv_pr_auc.min() - 0.02, grid.cv_pr_auc.max() + 0.01)
     ax.set_title("Cross-validated PR-AUC by Forest Setting (training set, 5 folds)")
     ax.set_xlabel("min_samples_leaf")
@@ -96,35 +95,28 @@ def main() -> None:
     rp.save(fig, FIG_DIR, "01_settings_check_cv_pr_auc")
 
     # ---------------------------------------------------------------- 2. final model (as trained)
-    print("Final model (as in train_randomforest.py) ...")
-    model = trf.build_randomforest_model().fit(X_train, y_train)
-    threshold = 0.5
+    print("Final model (as in train_randomforest.py: threshold tuned by CV MCC) ...")
+    model = trf.fit_model(X_train, y_train)
+    threshold = float(model.best_threshold_)
     proba = model.predict_proba(X_test)[:, 1]
     pred = model.predict(X_test)
 
     test = evaluate.evaluate(model, X_test, y_test, name=NAME)
     metrics["test"] = {k: float(v) for k, v in test.items() if k != "model"}
-    metrics["at_default_threshold"] = scores_at(y_test, proba, threshold)
-
-    # What CV-tuned MCC thresholding (as used for the other two models) would choose
-    print("Threshold check (CV MCC, report only) ...")
-    tuned = TunedThresholdClassifierCV(
-        clone(model), scoring=u.THRESHOLD_SCORERS["mcc"], cv=cv, n_jobs=1,
-    ).fit(X_train, y_train)
-    cv_threshold = float(tuned.best_threshold_)
-    metrics["cv_mcc_threshold"] = cv_threshold
-    metrics["cv_mcc_at_threshold"] = float(tuned.best_score_)
-    metrics["at_cv_mcc_threshold"] = scores_at(y_test, proba, cv_threshold)
+    # Report only (not a headline metric): quoted in the presentation to show why accuracy misleads.
+    metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
+    metrics["threshold_cv_mcc"] = float(model.best_score_)
+    metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
+    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
 
     metrics["confusion_matrix"] = rp.plot_confusion_matrix(y_test, pred, threshold, FIG_DIR)
-    rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR,
-                     threshold_label="Threshold used")
+    rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR)
     rp.plot_roc_curve(y_test, proba, metrics["test"]["roc_auc"], NAME, FIG_DIR)
-    rp.plot_threshold_tradeoff(y_test, proba, FIG_DIR, [(cv_threshold, "CV-MCC tuned (not used)")])
-    rp.plot_probability_distribution(y_test, proba, threshold, FIG_DIR, threshold_label="Threshold used")
+    rp.plot_threshold_tradeoff(y_test, proba, FIG_DIR, [(threshold, "Tuned (CV MCC)")])
+    rp.plot_probability_distribution(y_test, proba, threshold, FIG_DIR)
 
     # ---------------------------------------------------------------- 3. feature importance
-    imp = impurity_importance(model)
+    imp = impurity_importance(u.find_pipeline(model))
     perm = evaluate.report_permutation_importance(
         model, X_test, y_test, scoring=SCORING, random_state=cfg.RANDOM_STATE,
     )
@@ -151,7 +143,7 @@ def main() -> None:
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     leaky = rp.leaky_frame(cfg.LIST_NUMERIC_FEATURES)
     leak_model = Pipeline([
-        ("impute", SimpleImputer(strategy="mean")),
+        ("impute", SimpleImputer(strategy="median")),
         ("clf", RandomForestClassifier(n_estimators=200, min_samples_leaf=5, class_weight="balanced",
                                        n_jobs=-1, random_state=cfg.RANDOM_STATE)),
     ])

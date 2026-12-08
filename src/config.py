@@ -13,8 +13,8 @@ JSON/TOML file. Import it as:
 # ---------------------------------------------------------------------------
 # Reproducibility and train/test split
 # ---------------------------------------------------------------------------
-RANDOM_STATE: int = 67
-TEST_SIZE: float = 0.2          # fraction of rows held out for the test set
+RANDOM_STATE: int = 67          # seeds the models and CV folds (the train/test split is chronological)
+TEST_SIZE: float = 0.2          # fraction of rows held out for the test set: the latest 20% by timestamp
 
 # ---------------------------------------------------------------------------
 # Raw data
@@ -32,10 +32,14 @@ MAP_DTYPES: dict = {
     "maintenance_required": bool,
 }
 MAP_DTYPE_TIMEFORMAT: str = "%Y-%m-%d %H:%M:%S"
+TIMESTAMP_COLUMN: str = "timestamp"   # used to order rows for the chronological train/test split
 
 # Expected (min, max) of numeric columns. Values outside the range only print a warning.
+# Raw vibration is signed (negative values are sign errors, see the EDA); its magnitude is not.
 MAP_RANGES: dict = {
-    "vibration":                (0, 114),
+    "temperature":              (35, 122),
+    "vibration":                (-114, 114),
+    "vibration_magnitude":      (0, 114),
     "humidity":                 (30, 80),
     "pressure":                 (1, 5),
     "energy_consumption":       (0.5, 5),
@@ -66,14 +70,23 @@ LIST_DERIVED_COLUMNS: list = [
     "maintenance_required",
 ]
 
-# Columns used by the models. Anything not listed here (e.g. timestamp) is dropped.
+# Engineered threshold features (EDA sections 6 and 9): every reading above either threshold
+# needs maintenance. data_pipeline adds high_temperature_flag and high_vibration_flag from these.
+HIGH_TEMPERATURE_THRESHOLD: float = 90.0   # degrees C
+HIGH_VIBRATION_THRESHOLD: float = 80.0     # mm/s, applied to |vibration|
+
+# Columns used by the models: the five features selected by the EDA (section 12). Anything not
+# listed here is dropped. Excluded on purpose: humidity, pressure, energy_consumption (no
+# signal), raw vibration (replaced by its magnitude), timestamp (only used for the split).
 LIST_NUMERIC_FEATURES: list = [
     "temperature",
-    "vibration",
-    "humidity",
-    "pressure",
-    "energy_consumption",
+    "vibration_magnitude",
+    "high_temperature_flag",
+    "high_vibration_flag",
+    "temperature_missing",
 ]
+# machine_id has no signal either (EDA section 12, p = 0.24). It is still loaded so the
+# --use-machine-id options and the report checks can try it, but no model uses it by default.
 LIST_CATEGORICAL_FEATURES: list = [
     "machine_id",
 ]

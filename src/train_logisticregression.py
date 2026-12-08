@@ -10,8 +10,9 @@ Why the model is built this way (findings from the EDA):
   this. Spline features let it learn a curved (here: step-shaped) effect per feature,
   while the model stays linear and easy to explain.
 - About 14% of temperature readings are missing, and a missing reading is slightly more
-  likely to need maintenance (it may hide a high reading). The pipeline imputes missing
-  values *after* the train/test split and adds a "was missing" flag column.
+  likely to need maintenance (it may hide a high reading). data_pipeline adds the
+  temperature_missing flag; this pipeline median-imputes the missing values *after* the
+  train/test split, so the median comes from the training rows only.
 - machine_id carries no signal (every machine has a ~20% maintenance rate), so it is
   left out by default: 50 one-hot columns of noise only add variance.
 - An alert system cares about catching maintenance cases, not about the default 0.5
@@ -58,7 +59,8 @@ class LogRegConfig:
 
     # --- preprocessing ---
     impute_strategy: str = "median"     # SimpleImputer strategy for missing numeric values
-    add_missing_indicator: bool = True  # add a 0/1 "value was missing" column
+    # Off: data_pipeline already supplies temperature_missing, so this would duplicate it.
+    add_missing_indicator: bool = False
     use_splines: bool = True            # False = plain scaled features (the original model)
     spline_n_knots: int = 20            # more knots = more flexible curve per feature
     spline_degree: int = 3
@@ -143,8 +145,8 @@ def fit_model(config: LogRegConfig, X_train: pd.DataFrame, y_train: pd.Series) -
 def run_train(config: LogRegConfig | None = None) -> BaseEstimator:
     """Load the data, fit the model and print its test-set evaluation."""
     config = config or LogRegConfig()
-    # impute=False: missing values are imputed inside the pipeline, after the split.
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
+    # Missing values are still NaN here; the pipeline imputes them after the split.
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
 
     model = fit_model(config, X_train, y_train)
 

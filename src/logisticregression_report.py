@@ -21,7 +21,7 @@ import seaborn as sns
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -42,7 +42,7 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
     config = tl.LogRegConfig()
     cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, config.numeric_features)
@@ -93,6 +93,8 @@ def main() -> None:
 
     test = evaluate.evaluate(model, X_test, y_test, name=NAME)
     metrics["test"] = {k: float(v) for k, v in test.items() if k != "model"}
+    # Report only (not a headline metric): quoted in the presentation to show why accuracy misleads.
+    metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     metrics["threshold_cv_mcc"] = float(model.best_score_)
     metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
     metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
@@ -128,7 +130,7 @@ def main() -> None:
     leaky = rp.leaky_frame(config.numeric_features)
     leak_model = Pipeline([
         ("preprocess", ColumnTransformer([
-            ("num", Pipeline([("impute", SimpleImputer(strategy="median", add_indicator=True)),
+            ("num", Pipeline([("impute", SimpleImputer(strategy="median")),
                               ("scale", StandardScaler())]), config.numeric_features),
             ("cat", OneHotEncoder(handle_unknown="ignore"), ["machine_status", "failure_type"]),
         ], remainder=StandardScaler())),

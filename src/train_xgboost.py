@@ -15,9 +15,10 @@ Why the model is built this way (findings from the EDA):
 - Hyperparameters are chosen by cross-validated PR AUC, and the decision threshold by
   cross-validated MCC, both on the training set only; the test set is used once.
 - The label fires on strongly negative AND strongly positive vibration. data_pipeline.run_clean
-  already replaces vibration with its absolute value for every model, so the rule is a single
-  split. The optional --abs-vibration step adds |vibration| inside the pipeline instead, for
-  use with uncleaned input; with cleaned input it would only duplicate the column.
+  supplies vibration_magnitude (= |vibration|) for every model, so the rule is a single split.
+- data_pipeline also adds the EDA's threshold flags and temperature_missing. Trees can learn
+  the thresholds themselves, so the flags change little here; they matter most for the
+  linear model, but every model uses the same feature set so the results compare fairly.
 - Derived columns (data_pipeline.LEAKY_COLUMNS: machine_status, anomaly_flag,
   predicted_remaining_life, failure_type, downtime_risk) are blocked: they are outputs of the
   same process as the label, so they leak it (e.g. anomaly_flag == 1 always means maintenance)
@@ -40,12 +41,11 @@ so `python src/evaluate.py` can compare it with the other models without retrain
 import argparse
 from dataclasses import dataclass, field
 
-import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder
 from xgboost import XGBClassifier
 
 import config as cfg
@@ -62,9 +62,6 @@ class XGBConfig:
     numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
     # Empty by default: machine_id has no predictive signal.
     categorical_features: list[str] = field(default_factory=list)
-    # Add |vibration| inside the pipeline. Off by default: data_pipeline.run_clean already
-    # makes vibration non-negative, so the extra column would be an exact duplicate.
-    add_abs_vibration: bool = False
 
     # --- classifier (defaults = best values found by the grid below) ---
     n_estimators: int = 200
@@ -99,11 +96,6 @@ def build_preprocessor(config: XGBConfig) -> ColumnTransformer:
     """Pass numeric columns through (NaN kept for XGBoost); one-hot encode categorical columns."""
     # Trees split on thresholds, so numeric columns do not need scaling.
     transformers = [("num", "passthrough", config.numeric_features)]
-    if config.add_abs_vibration and "vibration" in config.numeric_features:
-        # np.abs keeps NaN as NaN, so missing values still reach XGBoost untouched.
-        transformers.append(
-            ("abs", FunctionTransformer(np.abs, feature_names_out=lambda transformer, names: ["abs_vibration"]), ["vibration"])
-        )
     if config.categorical_features:
         # Dense output on purpose: XGBoost reads the absent cells of a sparse matrix as
         # "missing" rather than 0, which would also hit genuine 0.0 sensor readings.
@@ -179,8 +171,8 @@ def report_feature_importance(model: BaseEstimator, X_test: pd.DataFrame, y_test
 def run_train(config: XGBConfig | None = None) -> BaseEstimator:
     """Load the data, fit the model, print its test-set evaluation and feature importance."""
     config = config or XGBConfig()
-    # impute=False: XGBoost handles missing values natively.
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
+    # Missing temperatures stay NaN: XGBoost handles missing values natively.
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
 
     model = fit_model(config, X_train, y_train)
 
@@ -208,8 +200,6 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
                    choices=[*u.THRESHOLD_SCORERS, "none"],
                    help="metric used to tune the decision threshold; 'none' keeps 0.5")
     p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
-    p.add_argument("--abs-vibration", action="store_true",
-                   help="add |vibration| inside the pipeline (only useful if the input is not already cleaned)")
     p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
     p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
                    help=f"where to save the fitted model (default: {defaults.save_model_path})")
@@ -223,7 +213,6 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
         n_estimators=a.n_estimators,
         threshold_metric=None if a.threshold_metric == "none" else a.threshold_metric,
         categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
-        add_abs_vibration=a.abs_vibration,
         cv_folds=a.cv_folds,
         save_model_path=None if a.no_save else a.save_model,
     )
