@@ -1,3 +1,4 @@
+<!-- Copy of the repository README (../README.md), with links adjusted for this folder. Edit ../README.md, then copy it here. -->
 # Group 67 – Predicting Machine Maintenance
 
 **EGT309 project.** We predict whether a machine needs maintenance (`maintenance_required`) from its sensor readings, using an end-to-end pipeline that loads, cleans, engineers features, trains three tuned models and evaluates them on held-out future data.
@@ -32,16 +33,17 @@ Each member wrote at least one `.py` file for the code-quality assessment.
 
 | File | Purpose | Author |
 |---|---|---|
-| `src/Group-67_EDA.ipynb` | Exploratory data analysis | Krittitee |
-| `src/config.py` | All settings: paths, dtypes, expected ranges, features, thresholds | [member] |
-| `src/data_pipeline.py` | `DataPipeline` class: load, clean, engineer features, chronological split, leakage guard | [member] |
-| `src/utils.py` | Shared tuning (`tune_and_fit`), model saving and loading | [member] |
-| `src/train_logisticregression.py` | Logistic regression pipeline and CLI | [member] |
-| `src/train_randomforest.py` | Random forest pipeline and CLI | [member] |
-| `src/train_xgboost.py` | XGBoost pipeline, CLI and feature importance | [member] |
-| `src/evaluate.py` | Shared evaluation and the model comparison report | [member] |
-| `src/*_report.py`, `src/report_plots.py` | Per-model figures and metrics in `docs/<Model>/` | [member] |
-| `run.py` | Runs the whole pipeline in order | [member] |
+| `eda.ipynb` | Exploratory data analysis | Krittitee |
+| `src/config.py` | All settings: paths, dtypes, expected ranges, features, thresholds, error costs | Louis |
+| `src/data_pipeline.py` | `DataPipeline` class: load, clean, engineer features, chronological split, leakage guard | Louis |
+| `src/utils.py` | Shared tuning (`tune_and_fit`, time-ordered CV folds, cost scorer), model saving and loading | Louis |
+| `src/train_logisticregression.py` | Logistic regression pipeline, grid and CLI | Jincheng |
+| `src/train_randomforest.py` | Random forest pipeline, grid and CLI | Louis |
+| `src/train_xgboost.py` | XGBoost pipeline, grid, CLI and feature importance | Krittitee |
+| `src/evaluate.py` | Shared evaluation and the model comparison report (rule baseline, bootstrap intervals, cost) | Jincheng |
+| `src/*_report.py`, `src/report_plots.py` | Per-model figures and metrics in `docs/<Model>/` | Krittitee |
+| `run.sh`, `run.py` | Run the whole pipeline in order | Louis |
+| `Dockerfile`, `compose.yaml` | Pipeline (deployment) and Jupyter (development) containers | Louis |
 
 ---
 
@@ -50,8 +52,8 @@ Each member wrote at least one `.py` file for the code-quality assessment.
 ```
 Group-67/
 ├── data/proj_machine_readings.csv   raw dataset
+├── eda.ipynb                        EDA notebook
 ├── src/
-│   ├── Group-67_EDA.ipynb           EDA notebook
 │   ├── config.py                    every setting in one place
 │   ├── data_pipeline.py             ingestion, cleaning, features, split
 │   ├── train_*.py                   one training script per model
@@ -63,9 +65,13 @@ Group-67/
 │   ├── EDA/                         EDA write-up and figures
 │   ├── LogisticRegression/, RandomForest/, XGBoost/   per-model reports + metrics JSON
 │   └── Model_Comparison/            side-by-side comparison of the three models
-├── run.py                           run the full pipeline
-├── server_Dockerfile, compose.yaml  Docker environment
-├── requirements.txt                 Python dependencies
+├── run.sh                           run the full pipeline (calls run.py)
+├── run.py                           the pipeline steps, in order
+├── Dockerfile                       pipeline image (deployment)
+├── server_Dockerfile                Jupyter image (development)
+├── compose.yaml                     both services: pipeline and jupyter
+├── requirements.txt                 pinned Python dependencies
+├── requirements-dev.txt             + notebook packages, for running eda.ipynb outside Docker
 └── prompts/, CLAUDE.md, .claude/    GenAI prompt log (see section 9)
 ```
 
@@ -73,46 +79,51 @@ Pipeline flow:
 
 ```
 CSV ─► DataPipeline (load → set dtypes → |vibration| → threshold flags + missing flag → range/category checks → leakage guard → chronological 80/20 split)
-    ─► train_*.py (impute inside the model pipeline → grid search CV → threshold tuning CV → save model)
-    ─► evaluate.py (score every saved model on the same test set → docs/Model_Comparison/)
+    ─► train_*.py (impute inside the model pipeline → grid search CV → threshold tuning CV → save model; CV folds are time-ordered)
+    ─► evaluate.py (score every saved model and the rule baseline on the same test set, bootstrap PR AUC → docs/Model_Comparison/)
 ```
 
 ---
 
 ## 3. How to run
 
-### 3.1 Start the Docker environment
+Prerequisite: Docker with Docker Compose. `compose.yaml` defines two services, one for deployment and one for development. Both install the same pinned `requirements.txt`, so a model trained in one loads in the other.
 
-Everything runs in one container based on `quay.io/jupyter/scipy-notebook`, so every member and the marker get the same environment.
+### 3.1 Deployment: run the pipeline in Docker
 
-Prerequisite: Docker with Docker Compose.
+The `pipeline` service (`Dockerfile`, based on `python:3.15-slim`) has the code and data built in. It runs the whole pipeline once and exits, with no Jupyter and no `.env` needed:
+
+```sh
+docker compose run --rm --build pipeline                  # train → reports → comparison
+docker compose run --rm pipeline --skip-train             # reuse the saved models
+```
+
+`saved_model/` and `docs/` are mounted into the container, so the models and reports it writes appear in the repository. Rebuild (`--build`) after changing the code or data, because they are copied into the image.
+
+### 3.2 Development: JupyterLab in Docker
+
+The `jupyter` service (`server_Dockerfile`, based on `quay.io/jupyter/scipy-notebook`) mounts the whole repository at `/home/jovyan/work`, so edits on the host appear in the container immediately.
 
 ```sh
 cp .env.example .env              # then set JUPYTER_PASSWORD in .env
-docker compose up -d --build      # build the image and start the container
+docker compose up -d --build      # build the image and start JupyterLab
 ```
 
-The repository is mounted at `/home/jovyan/work`, so edits on the host appear in the container immediately. Open <http://localhost:8888> and log in with your password to use JupyterLab and the EDA notebook.
+Open <http://localhost:8888>, log in with your password and open `eda.ipynb`. To run the pipeline in this container: `docker compose exec jupyter ./run.sh`. After changing `requirements.txt` or `server_Dockerfile`, run `docker compose up -d --build` again.
 
-After changing `server_requirements.txt` or `server_Dockerfile`, run `docker compose up -d --build` again.
+### 3.3 The pipeline script
 
-### 3.2 Run the pipeline
-
-From the repository root, inside the container:
-
-```sh
-docker compose exec jupyter python run.py
-```
-
-`run.py` trains the three models, rebuilds each model's report in `docs/<Model>/`, and writes the comparison to `docs/Model_Comparison/`. It stops at the first step that fails.
+`run.sh` (which calls `run.py`) trains the three models, rebuilds each model's report in `docs/<Model>/`, and writes the comparison to `docs/Model_Comparison/`. It stops at the first step that fails. Options are passed through:
 
 | Option | Effect |
 |---|---|
-| `python run.py --skip-train` | Reuse the models in `saved_model/`; rebuild the reports and comparison only |
-| `python run.py --skip-reports` | Train and compare, without the per-model reports |
-| `python run.py --dry-run` | Print the steps without running them |
+| `./run.sh --skip-train` | Reuse the models in `saved_model/`; rebuild the reports and comparison only |
+| `./run.sh --skip-reports` | Train and compare, without the per-model reports |
+| `./run.sh --dry-run` | Print the steps without running them |
 
-### 3.3 Change settings without editing code
+Without Docker: `pip install -r requirements.txt`, then `./run.sh` (or `python run.py` on Windows). The versions are pinned because the saved `.joblib` models only load with the same scikit-learn and XGBoost versions; after an upgrade, retrain with `./run.sh`.
+
+### 3.4 Change settings without editing code
 
 - **Shared settings** (file path, test size, random seed, thresholds, feature list) live in `src/config.py`.
 - **Model settings** are dataclasses (`LogRegConfig`, `XGBConfig`) and command-line options:
@@ -120,17 +131,27 @@ docker compose exec jupyter python run.py
 ```sh
 python src/train_xgboost.py --no-tune --max-depth 3 --learning-rate 0.1
 python src/train_logisticregression.py --n-knots 10 --threshold-metric f1
-python src/train_randomforest.py --use-machine-id --no-save
+python src/train_randomforest.py --no-tune --use-machine-id --no-save
 python src/train_xgboost.py --help      # every option
 ```
 
-`--threshold-metric` accepts `mcc` (default), `f1`, `f2`, `balanced_accuracy`, `recall`, `precision` or `none` (keep the 0.5 cut-off).
+`--threshold-metric` accepts `mcc` (default), `f1`, `f2`, `balanced_accuracy`, `recall`, `precision`, `cost` (lowest error cost, using `COST_MISSED_FAILURE` and `COST_FALSE_ALARM` in `src/config.py`) or `none` (keep the 0.5 cut-off).
+
+### 3.5 Build the submission zip
+
+Build the zip from git, so only tracked files go in. This leaves out `.venv/` (about 590 MB, and Windows-only), `__pycache__/` and `.env`:
+
+```sh
+git archive --format=zip --prefix=Group-67/ -o ../Group-67.zip HEAD
+```
+
+Commit first: `git archive` packs the last commit, not uncommitted changes.
 
 ---
 
 ## 4. EDA: key findings
 
-Full analysis: `src/Group-67_EDA.ipynb`; write-up with every figure: [`docs/EDA/EDA_Presentation.md`](docs/EDA/EDA_Presentation.md).
+Full analysis: [`eda.ipynb`](../eda.ipynb); write-up with every figure: [`docs/EDA/EDA_Presentation.md`](../docs/EDA/EDA_Presentation.md).
 
 | # | Finding | Evidence | What we did |
 |---|---|---|---|
@@ -181,22 +202,24 @@ Tested and rejected: rolling means, lags, change and deviation features, hour an
 | Model | Why we chose it | Key settings |
 |---|---|---|
 | **Logistic regression + splines** | Interpretable baseline. Spline features and the threshold flags let a linear model learn a step while every effect stays explainable. | Median impute → `SplineTransformer` → `LogisticRegression(class_weight="balanced")` |
-| **Random forest** | Learns thresholds and non-linear effects by itself; robust to outliers; no scaling needed. | 200 trees, `min_samples_leaf=50` (prevents memorising single rows; also scored best), balanced class weights |
+| **Random forest** | Learns thresholds and non-linear effects by itself; robust to outliers; no scaling needed. | 200 trees, balanced class weights, tuned leaf size (50 chosen: large leaves stop trees memorising single rows) |
 | **XGBoost** | Handles missing values natively, so it also tests whether imputation was hurting; built-in imbalance handling. Shallow trees match the single-feature thresholds found in the EDA. | `scale_pos_weight` = negatives / positives ≈ 4.1, tuned depth / learning rate / trees |
 
 All three use the same features, the same split and the same evaluation code (`evaluate.py`), so the comparison is fair.
 
 ### 6.2 Tuning: two stages, training data only
 
-Both stages run in `utils.tune_and_fit()` with the same 5-fold stratified cross-validation on the training set. The test set is never seen during tuning.
+Both stages run in `utils.tune_and_fit()`, called from each model's `train_*.py`, with the same 5 time-ordered cross-validation folds on the training set (`TimeSeriesSplit` via `utils.make_cv()`): each fold trains on earlier readings and validates on the readings that follow, the same way the final model is tested. The test set is never seen during tuning.
 
 **Stage 1 – hyperparameters** (`GridSearchCV`, scored by PR AUC):
 
 | Model | Grid | CV PR AUC range | Chosen |
 |---|---|---|---|
-| Logistic regression | `C` ∈ {0.1, 1, 10} × knots ∈ {10, 20} | 0.6118 – 0.6128 | C = 0.1, 10 knots |
-| Random forest | `min_samples_leaf` ∈ {1, 5, 20, 50} × with/without `machine_id` (in `randomforest_report.py`) | 0.593 – 0.610 | leaf 50, no `machine_id` |
-| XGBoost | `max_depth` ∈ {1, 2, 3} × `learning_rate` ∈ {0.05, 0.1} × trees ∈ {200, 400} | 0.561 – 0.611 | depth 2, 0.1, 400 |
+| Logistic regression | `C` ∈ {0.1, 1, 10} × knots ∈ {10, 20} | 0.6129 – 0.6138 | C = 0.1, 10 knots |
+| Random forest | `min_samples_leaf` ∈ {1, 5, 20, 50} × with/without `machine_id` | 0.591 – 0.610 | leaf 50, with `machine_id`* |
+| XGBoost | `max_depth` ∈ {1, 2, 3} × `learning_rate` ∈ {0.05, 0.1} × trees ∈ {200, 400} | 0.565 – 0.611 | depth 2, 0.1, 400 |
+
+\* With `machine_id` scored 0.610 and without it 0.608, a gap far smaller than the spread across folds (± 0.008). This agrees with the EDA finding that `machine_id` carries no signal: the grid's pick between the two is noise.
 
 PR AUC is the tuning score because it measures how well the model ranks the rare class, independent of any cut-off.
 
@@ -204,11 +227,11 @@ PR AUC is the tuning score because it measures how well the model ranks the rare
 
 | Model | Default 0.5: false alarms / precision / MCC | Tuned: threshold / false alarms / precision / MCC |
 |---|---|---|
-| Logistic regression | 13 / 0.992 / 0.592 | 0.55 / **0** / **1.000** / 0.594 |
-| Random forest | 690 / 0.720 / 0.488 | 0.78 / **0** / **1.000** / **0.594** |
-| XGBoost | 19 / 0.988 / 0.591 | 0.60 / **0** / **1.000** / 0.594 |
+| Logistic regression | 13 / 0.992 / 0.592 | 0.55 / **0** / **1.000** / **0.594** |
+| Random forest | 364 / 0.824 / 0.532 | 0.67 / **0** / **1.000** / **0.594** |
+| XGBoost | 19 / 0.988 / 0.591 | 0.63 / **0** / **1.000** / **0.594** |
 
-For the random forest this traded 159 borderline catches (recall 0.445 → 0.405) for 690 fewer false alarms.
+For the random forest this traded 93 borderline catches (recall 0.428 → 0.405) for 364 fewer false alarms.
 
 ---
 
@@ -217,7 +240,10 @@ For the random forest this traded 159 borderline catches (recall 0.445 → 0.405
 ### 7.1 Method
 
 - **Chronological split:** the earliest 80% of readings train, the latest 20% (20,000 rows, 3,981 positive) test. This matches real use (train on the past, predict the future). The EDA found no drift: the positive rate is 19.6% in training vs 19.9% in test.
+- **Time-ordered cross-validation:** tuning validates each fold on readings later than the ones it trained on, consistent with the split.
 - **Test set used once,** after all tuning.
+- **Rule baseline:** the fixed EDA rule (flag if temperature > 90 or |vibration| > 80) is scored next to the models, to show what the models add beyond it.
+- **Bootstrap intervals:** test PR AUC is recomputed on 1,000 resamples of the test rows. The same resamples score every model, so their differences can be tested too.
 
 ### 7.2 Why these metrics
 
@@ -227,29 +253,43 @@ For the random forest this traded 159 borderline catches (recall 0.445 → 0.405
 | **MCC** | Threshold selection (stage 2) | Uses all four cells of the confusion matrix, so imbalance cannot inflate it. |
 | **Precision and recall** | Reported separately | Precision = share of alerts that are real; recall = share of maintenance cases caught. |
 | **Recall by case type** | Diagnosis | Separates cases the sensors can see from those they cannot. |
+| **Error cost** | Business view | 10 per missed maintenance case + 1 per unneeded inspection, per 1,000 readings. The 10 : 1 ratio is our assumption, set in `config.py`. |
 | Accuracy | Not used | Predicting “no” for everything scores 80.3%. |
 
-**Why MCC rather than recall for the threshold.** A missed maintenance case is costly, so recall matters. But about 60% of cases carry no sensor signal (section 8), so pushing recall higher only lowers the threshold until almost every reading is flagged: with F2 or recall as the target, MCC falls to about 0 and the alerts become useless. MCC keeps every catchable case (100% recall on them) while producing no false alarms. `--threshold-metric f2` is available if the cost of a missed case is judged much higher than an inspection.
+**Why MCC rather than recall for the threshold.** A missed maintenance case is costly, so recall matters. But about 60% of cases carry no sensor signal (section 8), so pushing recall higher only lowers the threshold until almost every reading is flagged: with F2 or recall as the target, MCC falls to about 0 and the alerts become useless. MCC keeps every catchable case (100% recall on them) while producing no false alarms.
+
+**Choosing the threshold by cost instead.** `--threshold-metric cost` picks the threshold with the lowest total cost of missed failures and unneeded inspections, using `COST_MISSED_FAILURE` and `COST_FALSE_ALARM` in `src/config.py`. The right ratio is a business decision, and the answer flips at about 7 : 1:
+
+- Below the tuned threshold, the models cannot tell readings apart: only 12.9% of the unflagged test readings (2,369 of 18,388) need maintenance. Every extra alert is therefore correct about 13% of the time, and lowering the threshold pays off only if a missed failure costs more than about 7 inspections (0.871 / 0.129).
+- **At or below 7 : 1**, the MCC threshold is also the cheapest: alert on the 1,612 extreme readings only.
+- **Above 7 : 1**, for example the 10 : 1 we assumed in `config.py`, cost tuning picks a threshold of 0.03 for XGBoost and flags every reading. That costs 801 per 1,000 readings, against 1,184.5 at the MCC threshold. In other words, if failures are that expensive, the plant should inspect everything on schedule, and no sensor model changes that.
+
+The comparison table reports each model's cost at the assumed 10 : 1 ratio and its tuned (MCC) threshold.
 
 ### 7.3 Results on the test set
 
-| Model | Threshold | PR AUC | ROC AUC | Precision | Recall | F1 | MCC |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Logistic regression | 0.550 | 0.618 | 0.723 | 1.000 | 0.405 | 0.576 | 0.594 |
-| Random forest | 0.781 | 0.616 | 0.726 | 1.000 | 0.405 | 0.576 | 0.594 |
-| **XGBoost** | 0.603 | **0.618** | **0.727** | 1.000 | **0.405** | **0.577** | **0.594** |
+| Model | Threshold | PR AUC [95% CI] | ROC AUC | Precision | Recall | F1 | MCC | Cost / 1,000 readings |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Rule baseline (no model) | – | 0.523 [0.511, 0.536] | 0.702 | 1.000 | 0.405 | 0.576 | 0.594 | 1,184.5 |
+| Logistic regression | 0.547 | 0.618 [0.603, 0.631] | 0.723 | 1.000 | 0.405 | 0.576 | 0.594 | 1,184.5 |
+| Random forest | 0.670 | 0.615 [0.601, 0.629] | 0.721 | 1.000 | 0.405 | 0.576 | 0.594 | 1,184.5 |
+| **XGBoost** | 0.628 | **0.618** [0.604, 0.632] | **0.727** | 1.000 | 0.405 | 0.576 | 0.594 | 1,184.5 |
 
-Recall by case type (same for all three models, ±1 row):
+**The rule matches every model at the decision threshold.** All three models flag exactly the 1,612 readings the rule flags, so precision, recall, F1, MCC and cost are identical. The models only beat the rule on PR AUC and ROC AUC: they rank the unflagged readings, while the rule gives all of them the same score. That ranking is barely better than chance (section 8).
+
+**The model differences are noise.** In the paired bootstrap, XGBoost's PR AUC lead is +0.0007 [-0.0030, +0.0045] over logistic regression and +0.0031 [-0.0014, +0.0076] over the random forest. Both intervals contain 0, so the test set cannot tell the three models apart.
+
+Recall by case type (identical for all three models):
 
 | Case | Maintenance cases | Caught |
 |---|---:|---:|
 | Extreme reading (> 90 °C or |vibration| > 80) | 1,612 | **1,612 (100%)** |
 | Anomaly hidden by a missing temperature | 199 | 0 |
-| No sensor signal | 2,170 | 1 (XGBoost) |
+| No sensor signal | 2,170 | 0 |
 
-**Recommended model: XGBoost**, by a small margin: it is best or tied on every metric and needs no imputation. Logistic regression is an equally valid choice where explainability matters most.
+**Recommended model: XGBoost.** It is not chosen for its scores, which are statistically tied with the others. It handles missing temperatures itself (no imputation step) and its file is small (0.1 MB vs 11 MB for the forest). Logistic regression is an equally valid choice where explainability matters most.
 
-Figures: confusion matrices, ROC and PR curves in [`docs/Model_Comparison/`](docs/Model_Comparison/model_comparison.md); threshold trade-off, feature importance and error analysis for each model in `docs/<Model>/`.
+Figures: confusion matrices, ROC and PR curves in [`docs/Model_Comparison/`](../docs/Model_Comparison/model_comparison.md); threshold trade-off, feature importance and error analysis for each model in `docs/<Model>/`.
 
 ---
 
@@ -257,9 +297,9 @@ Figures: confusion matrices, ROC and PR curves in [`docs/Model_Comparison/`](doc
 
 The three models score almost identically. This is a property of the data, not a bug.
 
-1. **About 40% of maintenance cases follow a fixed rule:** temperature above 90 or |vibration| above 80 always needs maintenance. Every model learns it, helped by the two flag features, so all three flag the same rows: they agree on 19,999 of the 20,000 test rows (XGBoost flags one extra, correct case) and reach 100% recall on these cases with no false alarms. The plain rule alone gives the same precision (1.00), recall (0.405) and MCC (0.594).
+1. **About 40% of maintenance cases follow a fixed rule:** temperature above 90 or |vibration| above 80 always needs maintenance. Every model learns it, helped by the two flag features, so all three flag exactly the same 1,612 test rows as the rule baseline: 100% recall on these cases with no false alarms. The plain rule alone gives the same precision (1.00), recall (0.405) and MCC (0.594).
 2. **The other ~60% cannot be predicted from the sensors.** They come from `failure_type` and `machine_status`, which we must exclude because they give the answer away. Those columns are independent of every sensor reading (AUC ≈ 0.49). Even a model with 70 extra time-series features reached only AUC 0.53 on these rows.
-3. **So the scores are capped** for every model: recall at about 0.41, precision near 1.0, PR AUC about 0.61. The small differences between models come from how they rank rows that are essentially random.
+3. **So the scores are capped** for every model: recall at about 0.41, precision near 1.0, PR AUC about 0.62. The bootstrap intervals confirm that the small differences between models (0.615 – 0.618) are noise: they come from how each model ranks rows that are essentially random.
 4. **The information exists, but not in the sensors.** A model allowed to use the leaky columns scores PR AUC 1.00 (stored as `leaky_model` in each metrics JSON). No model uses early stopping, so it is not an under-training effect.
 
 **Implication:** a better algorithm will not raise these scores. New information would: maintenance logs, more sensor types, or the conditions behind `failure_type`. The 90 °C and 80 mm/s thresholds should also be confirmed with domain experts.
@@ -268,4 +308,4 @@ The three models score almost identically. This is a property of the data, not a
 
 ## 9. Use of generative AI
 
-We used Claude Code during development. For traceability, every prompt is recorded automatically in `prompts/<developer>.jsonl` by a hook (`.claude/settings.json` → `.claude/prompt_log.py`) and committed with the code it produced. Details: [`docs/prompt_log.md`](docs/prompt_log.md). Individual GenAI declarations are submitted separately as required.
+We used Claude Code during development. For traceability, every prompt is recorded automatically in `prompts/<developer>.jsonl` by a hook (`.claude/settings.json` → `.claude/prompt_log.py`) and committed with the code it produced. Details: [`docs/prompt_log.md`](../docs/prompt_log.md). Individual GenAI declarations are submitted separately as required.

@@ -33,16 +33,16 @@ Each member wrote at least one `.py` file for the code-quality assessment.
 | File | Purpose | Author |
 |---|---|---|
 | `eda.ipynb` | Exploratory data analysis | Krittitee |
-| `src/config.py` | All settings: paths, dtypes, expected ranges, features, thresholds, error costs | [member] |
+| `src/config.py` | All settings: paths, dtypes, expected ranges, features, thresholds, error costs | Louis |
 | `src/data_pipeline.py` | `DataPipeline` class: load, clean, engineer features, chronological split, leakage guard | Louis |
 | `src/utils.py` | Shared tuning (`tune_and_fit`, time-ordered CV folds, cost scorer), model saving and loading | Louis |
 | `src/train_logisticregression.py` | Logistic regression pipeline, grid and CLI | Jincheng |
 | `src/train_randomforest.py` | Random forest pipeline, grid and CLI | Louis |
 | `src/train_xgboost.py` | XGBoost pipeline, grid, CLI and feature importance | Krittitee |
 | `src/evaluate.py` | Shared evaluation and the model comparison report (rule baseline, bootstrap intervals, cost) | Jincheng |
-| `src/*_report.py`, `src/report_plots.py` | Per-model figures and metrics in `docs/<Model>/` | [member] |
-| `run.sh`, `run.py` | Run the whole pipeline in order | [member] |
-| `Dockerfile`, `compose.yaml` | Pipeline (deployment) and Jupyter (development) containers | [member] |
+| `src/*_report.py`, `src/report_plots.py` | Per-model figures and metrics in `docs/<Model>/` | Krittitee |
+| `run.sh`, `run.py` | Run the whole pipeline in order | Louis |
+| `Dockerfile`, `compose.yaml` | Pipeline (deployment) and Jupyter (development) containers | Louis |
 
 ---
 

@@ -17,7 +17,7 @@
 
 ## Key Takeaways
 
-1. **Test PR-AUC is 0.618**, against 0.199 for a random classifier. This matches the EDA's estimate of about 0.61, and ties with logistic regression for the best of the three models.
+1. **Test PR-AUC is 0.618** (bootstrap 95% CI 0.604–0.632), against 0.199 for a random classifier. This matches the EDA's estimate of about 0.61, and ties with logistic regression for the best of the three models. The lead over the other two is within the bootstrap noise.
 2. **Precision is 100%**: **no false alarms** among 20,000 test readings.
 3. **Recall is 40.5%**, which is the ceiling: 40.5% of maintenance cases show an extreme sensor reading, and the model catches every one of them.
 4. **The two threshold flags drive the model** (99% of gain). They encode the EDA's 90°C and 80 mm/s thresholds directly, so the raw readings add very little.
@@ -56,7 +56,7 @@
 | 4:1 class imbalance | `scale_pos_weight` ≈ 4.09 |
 | Accuracy is misleading | Tune on **PR-AUC**; choose the decision threshold by **MCC** |
 
-All tuning uses **5-fold cross-validation on the training set only**. The test set is used once, for the final evaluation.
+All tuning uses **5 time-ordered cross-validation folds on the training set only** (`TimeSeriesSplit`: each fold trains on earlier readings and validates on later ones, like the chronological test split). The test set is used once, for the final evaluation.
 
 **→ Next:** choose the hyperparameters.
 
@@ -70,18 +70,18 @@ All tuning uses **5-fold cross-validation on the training set only**. The test s
 
 | max_depth | learning_rate | n_estimators | CV PR-AUC |
 |---|---|---|---|
-| **2** | **0.1** | **400** | **0.611 ± 0.007** ✅ |
+| **2** | **0.1** | **400** | **0.611 ± 0.009** ✅ |
+| 3 | 0.1 | 200 | 0.611 |
 | 3 | 0.05 | 400 | 0.611 |
-| 2 | 0.05 | 400 | 0.610 |
-| 3 | 0.1 | 200 | 0.610 |
+| 2 | 0.05 | 400 | 0.611 |
 | … | … | … | … |
-| 1 | 0.05 | 200 | 0.561 (underfits) |
-| *6 (reference)* | *0.05* | *200* | *0.611* |
+| 1 | 0.05 | 200 | 0.565 (underfits) |
+| *6 (reference)* | *0.05* | *200* | *0.610* |
 
 **Findings**
-- 11 of the 12 settings score between **0.600 and 0.611**, so the model is **not sensitive** to tuning. The top seven are within 0.003 of each other, well inside the fold-to-fold spread of ±0.007.
+- 11 of the 12 settings score between **0.597 and 0.611**, so the model is **not sensitive** to tuning. The top seven are within 0.003 of each other, well inside the fold-to-fold spread of ±0.009.
 - Only the weakest setting (depth 1 with a slow learning rate and few trees) underfits.
-- Shallow trees match the **depth-6** reference (0.611), which supports the EDA finding that the signal is simple thresholds.
+- Shallow trees match the **depth-6** reference (0.610), which supports the EDA finding that the signal is simple thresholds.
 - The defaults in `XGBConfig` (depth 3, rate 0.05, 200 trees) were chosen on the earlier feature set. Training tunes by default, so the saved model uses the grid's best setting.
 
 **→ Next:** choose the probability cut-off that turns predictions into alerts.
@@ -97,13 +97,13 @@ All tuning uses **5-fold cross-validation on the training set only**. The test s
 | Threshold | Precision | Recall | F1 | MCC | Alerts | False alarms |
 |---|---|---|---|---|---|---|
 | Default 0.5 | 0.988 | 0.407 | 0.577 | 0.591 | 1,639 | 19 |
-| **Tuned 0.603** (CV MCC = 0.595) | **1.000** | **0.405** | **0.577** | **0.594** | **1,613** | **0** |
+| **Tuned 0.628** (CV MCC = 0.596) | **1.000** | **0.405** | **0.576** | **0.594** | **1,612** | **0** |
 
 **Findings**
-- The tuned threshold **removes all 19 false alarms** and misses only 7 more cases.
-- Between about 0.6 and 0.95, every metric is flat: the cases the model *can* detect get a probability of 1.0, and everything else stays below 0.62.
+- The tuned threshold **removes all 19 false alarms** and misses only 8 more cases.
+- Between about 0.62 and 0.99, every metric is flat: the cases the model *can* detect get a probability of 1.0, and everything else stays below 0.62.
 - Lowering the threshold to **0.40** raises recall to about 55%, but precision falls to 44%. Below 0.35, almost every reading is flagged.
-- The threshold is a **business decision**: MCC gives balanced alerts. `--threshold-metric f2` or `recall` gives recall-heavy alerts at the cost of many false alarms.
+- The threshold is a **business decision**: MCC gives balanced alerts. `--threshold-metric f2` or `recall` gives recall-heavy alerts at the cost of many false alarms. `--threshold-metric cost` picks the cheapest threshold for given error costs: at the assumed 10 : 1 cost of a missed failure vs an inspection, it chooses 0.03 and flags every reading (see the README, section 7.2).
 
 **→ Next:** evaluate the final model on the untouched test set.
 
@@ -118,18 +118,18 @@ All tuning uses **5-fold cross-validation on the training set only**. The test s
 | | Predicted: No | Predicted: Yes |
 |---|---|---|
 | **Actual: No** | 16,019 | **0** (false alarms) |
-| **Actual: Yes** | **2,368** (missed) | 1,613 |
+| **Actual: Yes** | **2,369** (missed) | 1,612 |
 
 | Metric | Score | Meaning |
 |---|---|---|
-| **PR-AUC** | **0.618** | 3.1× the random baseline (0.199) |
+| **PR-AUC** | **0.618** | 3.1× the random baseline (0.199); bootstrap 95% CI 0.604–0.632 |
 | ROC-AUC | 0.727 | |
 | **Precision** | **1.000** | Every alert is real |
 | **Recall** | **0.405** | 40.5% of maintenance cases are caught |
-| F1 | 0.577 | |
+| F1 | 0.576 | |
 | F2 | 0.460 | Recall-weighted |
 | MCC | 0.594 | |
-| Balanced accuracy | 0.703 | |
+| Balanced accuracy | 0.702 | |
 | Accuracy | 0.882 | Misleading, because always predicting "no" gives 0.801 |
 
 ![Precision-recall curve](xgboost_figures/03_precision_recall_curve.png)
@@ -138,7 +138,8 @@ All tuning uses **5-fold cross-validation on the training set only**. The test s
 
 **Findings**
 - The PR curve holds **perfect precision up to about 40% recall**, then drops sharply.
-- The predicted probabilities split into two groups with **nothing between 0.61 and 1.0**: 1,613 readings at **1.0**, all real maintenance cases, and a large **mixed group between 0.19 and 0.61**, where both classes overlap and cannot be separated. This is why any threshold in the gap gives the same result.
+- The predicted probabilities split into two groups with **nothing between 0.62 and 1.0**: 1,612 readings at **1.0**, all real maintenance cases, and a large **mixed group between 0.19 and 0.62**, where both classes overlap and cannot be separated. This is why any threshold in the gap gives the same result.
+- **The fixed rule alone does as well at the threshold.** Flagging every reading above 90°C or 80 mm/s gives the same 1,612 alerts, precision and recall. The model adds only a ranking of the remaining readings (PR-AUC 0.618 vs 0.523 for the rule; see the [model comparison](../Model_Comparison/model_comparison.md)).
 
 **→ Next:** check which features the model relies on.
 
@@ -175,7 +176,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 ## 7. Error Analysis
 
-**Purpose:** Explain the 2,368 missed maintenance cases.
+**Purpose:** Explain the 2,369 missed maintenance cases.
 
 ![Recall by case type](xgboost_figures/08_recall_by_case_type.png)
 
@@ -183,7 +184,7 @@ The partial-dependence plot shows the average prediction as one column is change
 |---|---|---|---|
 | **Extreme reading** (> 90°C or > 80 mm/s) | 1,612 | 1,612 | **100%** |
 | Anomaly hidden by missing temperature | 199 | 0 | 0.0% |
-| No sensor signal (normal readings) | 2,170 | 1 | 0.05% |
+| No sensor signal (normal readings) | 2,170 | 0 | 0.0% |
 
 **Findings**
 - The model **detects every case visible in the sensors**.
@@ -216,7 +217,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 | Area | Conclusion |
 |---|---|
-| Performance | PR-AUC 0.618; precision 100%; recall 40.5%, at the sensor ceiling of 40.5% |
+| Performance | PR-AUC 0.618 (95% CI 0.604–0.632); precision 100%; recall 40.5%, at the sensor ceiling of 40.5% |
 | Behaviour | Reproduces the 90°C and 80 mm/s rules through the threshold flags; no false alarms |
 | Drivers | The high-temperature flag, then the high-vibration flag; raw readings add little |
 | Robustness | Insensitive to hyperparameters; shallow trees are sufficient |
@@ -224,7 +225,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 **How to use it:** treat the model as a **high-precision alert system**. When it fires, maintenance is needed. It cannot detect the roughly 60% of maintenance cases that leave no trace in temperature or vibration.
 
-**Compared with the other models:** level with logistic regression on PR-AUC (0.618) and the random forest (0.616). All three raise the same alerts at their tuned thresholds. See the [model comparison](../Model_Comparison/model_comparison.md).
+**Compared with the other models:** level with logistic regression on PR-AUC (0.618) and the random forest (0.615). The paired bootstrap puts its lead at +0.0007 [−0.003, +0.005] over logistic regression and +0.003 [−0.001, +0.008] over the random forest: both intervals contain 0, so the differences are noise. All three raise the same alerts at their tuned thresholds, the same as the fixed rule. See the [model comparison](../Model_Comparison/model_comparison.md).
 
 **Limitations**
 - The recall ceiling comes from the data, not the model. Higher recall needs **new information**, such as maintenance logs, operator reports or higher-frequency sensor data.
@@ -240,4 +241,5 @@ The partial-dependence plot shows the average prediction as one column is change
 ```bash
 .venv/Scripts/python.exe src/train_xgboost.py     # train, evaluate and save to saved_model/xgboost.joblib
 .venv/Scripts/python.exe src/xgboost_report.py    # regenerate figures and xgboost_metrics.json
+./run.sh                                          # or: retrain all models and rebuild every report
 ```

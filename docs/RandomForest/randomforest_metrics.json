@@ -52,8 +52,8 @@
     {
       "min_samples_leaf": 1,
       "machine_id": "included",
-      "cv_pr_auc": 0.597636670551872,
-      "cv_std": 0.008550493103963419
+      "cv_pr_auc": 0.5976366838125915,
+      "cv_std": 0.008550496917942782
     },
     {
       "min_samples_leaf": 1,
@@ -130,14 +130,14 @@
     },
     "vibration_magnitude": {
       "min_avg_proba": 0.39806348944135983,
-      "max_avg_proba": 0.7692277285558363
+      "max_avg_proba": 0.7692277285558362
     },
     "high_temperature_flag": {
       "min_avg_proba": 0.4000049468516777,
       "max_avg_proba": 0.6865910678962192
     },
     "high_vibration_flag": {
-      "min_avg_proba": 0.4116733496468151,
+      "min_avg_proba": 0.4116733496468152,
       "max_avg_proba": 0.6450262608057683
     },
     "temperature_missing": {
@@ -168,7 +168,7 @@
   "false_positives": 0,
   "leaky_model": {
     "pr_auc": 1.0,
-    "roc_auc": 1.0,
+    "roc_auc": 0.9999999999999999,
     "threshold": 0.5,
     "precision": 1.0,
     "recall": 1.0,
