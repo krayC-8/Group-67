@@ -1,0 +1,180 @@
+{
+  "data": {
+    "train_rows": 80000,
+    "test_rows": 20000,
+    "test_positives": 3939,
+    "test_positive_rate": 0.19695,
+    "features": [
+      "temperature",
+      "vibration",
+      "humidity",
+      "pressure",
+      "energy_consumption",
+      "machine_id"
+    ]
+  },
+  "grid": [
+    {
+      "min_samples_leaf": 50,
+      "machine_id": "included",
+      "cv_pr_auc": 0.6114142835102443,
+      "cv_std": 0.004637261922960941
+    },
+    {
+      "min_samples_leaf": 50,
+      "machine_id": "excluded",
+      "cv_pr_auc": 0.610497050547933,
+      "cv_std": 0.006323930033369829
+    },
+    {
+      "min_samples_leaf": 20,
+      "machine_id": "included",
+      "cv_pr_auc": 0.6094671115218774,
+      "cv_std": 0.004946030337357375
+    },
+    {
+      "min_samples_leaf": 20,
+      "machine_id": "excluded",
+      "cv_pr_auc": 0.6083984847127251,
+      "cv_std": 0.0069331614876502095
+    },
+    {
+      "min_samples_leaf": 5,
+      "machine_id": "included",
+      "cv_pr_auc": 0.6058448606445982,
+      "cv_std": 0.006009502514577576
+    },
+    {
+      "min_samples_leaf": 5,
+      "machine_id": "excluded",
+      "cv_pr_auc": 0.6047709265917107,
+      "cv_std": 0.007102655157719031
+    },
+    {
+      "min_samples_leaf": 1,
+      "machine_id": "excluded",
+      "cv_pr_auc": 0.6012994061118511,
+      "cv_std": 0.006713668649284702
+    },
+    {
+      "min_samples_leaf": 1,
+      "machine_id": "included",
+      "cv_pr_auc": 0.5981425180521847,
+      "cv_std": 0.006502144391213634
+    }
+  ],
+  "used_setting_cv_pr_auc": 0.6058448606445982,
+  "best_setting": {
+    "min_samples_leaf": 50,
+    "machine_id": "included",
+    "cv_pr_auc": 0.6114142835102443,
+    "cv_std": 0.004637261922960941
+  },
+  "test": {
+    "pr_auc": 0.6008749085860785,
+    "roc_auc": 0.7078553918238758,
+    "recall": 0.4122873825844123,
+    "precision": 0.9206349206349206,
+    "f1": 0.5695248115027178,
+    "f2": 0.4634703196347032,
+    "mcc": 0.5659586946017223,
+    "balanced_accuracy": 0.7017853076299186
+  },
+  "at_default_threshold": {
+    "threshold": 0.5,
+    "precision": 0.9206349206349206,
+    "recall": 0.4122873825844123,
+    "f1": 0.5695248115027178,
+    "mcc": 0.5659586946017223,
+    "flagged": 1764
+  },
+  "cv_mcc_threshold": 0.7620369978001006,
+  "cv_mcc_at_threshold": 0.5945223251178591,
+  "at_cv_mcc_threshold": {
+    "threshold": 0.7620369978001006,
+    "precision": 1.0,
+    "recall": 0.4074638233054075,
+    "f1": 0.579004329004329,
+    "mcc": 0.5964594489240875,
+    "flagged": 1605
+  },
+  "confusion_matrix": [
+    [
+      15921,
+      140
+    ],
+    [
+      2315,
+      1624
+    ]
+  ],
+  "impurity_importance": {
+    "temperature": 0.4375779196366576,
+    "vibration": 0.2265503355457482,
+    "humidity": 0.09521845213486307,
+    "pressure": 0.08832189628383039,
+    "energy_consumption": 0.08799859283691779,
+    "machine_id": 0.06433280356198287
+  },
+  "permutation_importance": {
+    "temperature": 0.361566582648932,
+    "vibration": 0.10413669561385339,
+    "energy_consumption": -0.0019635191331072166,
+    "humidity": -0.00223686642059584,
+    "pressure": -0.003294072530809933,
+    "machine_id": -0.0037169596621414724
+  },
+  "feature_effect_range": {
+    "temperature": {
+      "min_avg_proba": 0.3096634333231735,
+      "max_avg_proba": 0.9883217939282907
+    },
+    "vibration": {
+      "min_avg_proba": 0.35864984822807555,
+      "max_avg_proba": 0.9719139104454577
+    },
+    "humidity": {
+      "min_avg_proba": 0.36345161096914463,
+      "max_avg_proba": 0.4772349543001751
+    },
+    "pressure": {
+      "min_avg_proba": 0.3520778926010455,
+      "max_avg_proba": 0.3987474959202009
+    },
+    "energy_consumption": {
+      "min_avg_proba": 0.3677094770372635,
+      "max_avg_proba": 0.40036810706071446
+    }
+  },
+  "recall_by_case": [
+    {
+      "case": "Extreme reading (>90\u00b0C or >80 mm/s)",
+      "maintenance_cases": 1604,
+      "caught": 1604,
+      "recall": 1.0
+    },
+    {
+      "case": "Anomaly hidden by missing temperature",
+      "maintenance_cases": 192,
+      "caught": 4,
+      "recall": 0.020833333333333332
+    },
+    {
+      "case": "No sensor signal",
+      "maintenance_cases": 2143,
+      "caught": 16,
+      "recall": 0.007466168922071862
+    }
+  ],
+  "false_positives": 140,
+  "leaky_model": {
+    "pr_auc": 1.0,
+    "roc_auc": 0.9999999999999999,
+    "threshold": 0.5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "mcc": 1.0,
+    "flagged": 3939
+  }
+}
