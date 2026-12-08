@@ -35,7 +35,7 @@ Each member wrote at least one `.py` file for the code-quality assessment.
 | `eda.ipynb` | Exploratory data analysis | Krittitee |
 | `src/config.py` | All settings: paths, dtypes, expected ranges, features, thresholds, error costs | Louis |
 | `src/data_pipeline.py` | `DataPipeline` class: load, clean, engineer features, chronological split, leakage guard | Louis |
-| `src/utils.py` | Shared `TrainConfig` base class and CLI options, tuning (`tune_and_fit`, time-ordered CV folds, cost scorer), the train → evaluate → save loop, model saving and loading | Louis |
+| `src/utils.py` | Shared tuning (`tune_and_fit`, time-ordered CV folds, cost scorer), model saving and loading | Louis |
 | `src/train_logisticregression.py` | Logistic regression pipeline, grid and CLI | Jincheng |
 | `src/train_randomforest.py` | Random forest pipeline, grid and CLI | Louis |
 | `src/train_xgboost.py` | XGBoost pipeline, grid, CLI and feature importance | Krittitee |
@@ -56,7 +56,7 @@ Group-67/
 │   ├── config.py                    every setting in one place
 │   ├── data_pipeline.py             ingestion, cleaning, features, split
 │   ├── train_*.py                   one training script per model
-│   ├── utils.py                     shared config base class, tuning, training loop, model I/O
+│   ├── utils.py                     shared tuning and model I/O
 │   ├── evaluate.py                  shared evaluation + model comparison
 │   └── *_report.py, report_plots.py per-model reports
 ├── saved_model/                     fitted models (*.joblib)
@@ -124,14 +124,14 @@ Without Docker: `pip install -r requirements.txt`, then `./run.sh` (or `python r
 
 ### 3.4 Change settings without editing code
 
-- **Shared settings** (file path, test size, random seed, thresholds, feature list, CV folds, tuning and threshold metrics, error costs) live in `src/config.py`.
-- **Model defaults and grids** live in the `LOGISTIC_REGRESSION`, `RANDOM_FOREST` and `XGBOOST` sections of `src/config.py`; the training scripts hold no hard-coded settings.
-- **Per-run overrides** go through each model's config dataclass (`LogRegConfig`, `RFConfig`, `XGBConfig`, all subclasses of `utils.TrainConfig`) and its command-line options:
+- **Shared settings** (file path, test size, random seed, thresholds, feature list, error costs, default 0.5 cut-off) live in `src/config.py`.
+- **Model settings** (hyperparameters, grids, tuning, report folders) are also in `src/config.py`, prefixed per model: `LOGREG_`, `RF_` and `XGB_`. The training and report scripts hold no hard-coded settings.
+- **Per-run overrides** go through the config dataclasses (`LogRegConfig`, `XGBConfig`) and command-line options:
 
 ```sh
 python src/train_xgboost.py --no-tune --max-depth 3 --learning-rate 0.1
 python src/train_logisticregression.py --n-knots 10 --threshold-metric f1
-python src/train_randomforest.py --no-tune --min-samples-leaf 20 --use-machine-id --no-save
+python src/train_randomforest.py --no-tune --use-machine-id --no-save
 python src/train_xgboost.py --help      # every option
 ```
 

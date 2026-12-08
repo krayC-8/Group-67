@@ -20,9 +20,6 @@ Why the model is built this way (findings from the EDA):
   The default target is MCC, which is only high when both classes are predicted well;
   see utils.THRESHOLD_SCORERS for the alternatives (e.g. f2 for a recall-heavy alert).
 
-All default settings, including the hyperparameter grid, are in config.LOGISTIC_REGRESSION
-and the shared tuning section of config.py; the options below override them per run.
-
 Usage (from the repository root):
     python src/train_logisticregression.py                 # tuned model (default)
     python src/train_logisticregression.py --no-tune       # single fit with the defaults
@@ -35,6 +32,7 @@ so `python src/evaluate.py` can compare it with the other models without retrain
 """
 
 import argparse
+import copy
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -46,35 +44,48 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, SplineTransformer, StandardScaler
 
 import config as cfg
+import data_pipeline
+import evaluate
 import utils as u
 
 
-NAME = "Logistic regression"          # display name, key of config.MODEL_FILES
-DEFAULTS = cfg.LOGISTIC_REGRESSION
-
-
 @dataclass
-class LogRegConfig(u.TrainConfig):
-    """All settings for the logistic regression pipeline. Defaults: config.LOGISTIC_REGRESSION.
+class LogRegConfig:
+    """All settings for the logistic regression pipeline, in one place.
 
-    Inherits the features, tuning and output settings shared by every model (utils.TrainConfig).
+    The defaults come from the LOGREG_ settings in config.py (documented there); edit them
+    there. Pass values here only to change a single run (the command-line options do this).
     """
 
+    # --- features ---
+    numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
+    # Empty by default: machine_id has no predictive signal (see module docstring).
+    categorical_features: list[str] = field(default_factory=list)
+
     # --- preprocessing ---
-    impute_strategy: str = DEFAULTS["impute_strategy"]
-    add_missing_indicator: bool = DEFAULTS["add_missing_indicator"]
-    use_splines: bool = DEFAULTS["use_splines"]
-    spline_n_knots: int = DEFAULTS["spline_n_knots"]
-    spline_degree: int = DEFAULTS["spline_degree"]
+    impute_strategy: str = cfg.LOGREG_IMPUTE_STRATEGY
+    add_missing_indicator: bool = cfg.LOGREG_ADD_MISSING_INDICATOR
+    use_splines: bool = cfg.LOGREG_USE_SPLINES
+    spline_n_knots: int = cfg.LOGREG_SPLINE_N_KNOTS
+    spline_degree: int = cfg.LOGREG_SPLINE_DEGREE
+    spline_extrapolation: str = cfg.LOGREG_SPLINE_EXTRAPOLATION
 
     # --- classifier ---
-    C: float = DEFAULTS["C"]
-    class_weight: str | None = DEFAULTS["class_weight"]
-    max_iter: int = DEFAULTS["max_iter"]
+    C: float = cfg.LOGREG_C
+    class_weight: str | None = cfg.LOGREG_CLASS_WEIGHT
+    max_iter: int = cfg.LOGREG_MAX_ITER
 
-    # --- tuning and output (overriding utils.TrainConfig) ---
-    param_grid: dict = field(default_factory=lambda: u.copy_grid(DEFAULTS["param_grid"]))
-    save_model_path: str | None = field(default_factory=lambda: u.model_path(NAME))
+    # --- tuning (cross-validation on the training set only) ---
+    tune: bool = cfg.LOGREG_TUNE
+    param_grid: dict = field(default_factory=lambda: copy.deepcopy(cfg.LOGREG_PARAM_GRID))
+    tune_scoring: str = cfg.LOGREG_TUNE_SCORING
+    threshold_metric: str | None = cfg.LOGREG_THRESHOLD_METRIC
+    cv_folds: int = cfg.LOGREG_CV_FOLDS
+    n_jobs: int = cfg.LOGREG_N_JOBS
+    random_state: int = cfg.RANDOM_STATE
+
+    # --- output ---
+    save_model_path: str | None = field(default_factory=lambda: u.model_path("Logistic regression"))  # None = do not save
 
 
 def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
@@ -83,12 +94,10 @@ def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
         ("impute", SimpleImputer(strategy=config.impute_strategy, add_indicator=config.add_missing_indicator)),
     ]
     if config.use_splines:
-        # extrapolation="constant": values outside the training range get the edge value,
-        # instead of the curve shooting off to +/- infinity.
         numeric_steps.append(("splines", SplineTransformer(
             n_knots=config.spline_n_knots,
             degree=config.spline_degree,
-            extrapolation="constant",
+            extrapolation=config.spline_extrapolation,
         )))
     else:
         numeric_steps.append(("scale", StandardScaler()))
@@ -122,35 +131,58 @@ def _param_grid_for(config: LogRegConfig) -> dict:
 
 def fit_model(config: LogRegConfig, X_train: pd.DataFrame, y_train: pd.Series) -> BaseEstimator:
     """Fit the pipeline. With config.tune, search hyperparameters, then tune the decision threshold."""
-    return u.tune_and_fit(build_logreg_model(config), X_train, y_train,
-                          **config.tuning_kwargs(_param_grid_for(config)))
+    return u.tune_and_fit(
+        build_logreg_model(config), X_train, y_train,
+        param_grid=_param_grid_for(config) if config.tune else None,
+        tune_scoring=config.tune_scoring,
+        threshold_metric=config.threshold_metric,
+        cv_folds=config.cv_folds,
+        n_jobs=config.n_jobs,
+    )
 
 
 def run_train(config: LogRegConfig | None = None) -> BaseEstimator:
-    """Load the data, fit the model, print its test-set evaluation and save it.
-
-    Missing temperatures are still NaN in the data; the pipeline imputes them after the split.
-    """
+    """Load the data, fit the model and print its test-set evaluation."""
     config = config or LogRegConfig()
-    return u.train_evaluate_save(NAME, config, fit_model)
+    # Missing values are still NaN here; the pipeline imputes them after the split.
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+
+    model = fit_model(config, X_train, y_train)
+
+    evaluate.evaluate(model, X_test, y_test, name="Logistic regression")
+
+    if config.save_model_path:
+        u.save_model(model, config.save_model_path)
+    return model
 
 
 def parse_args(argv: list[str] | None = None) -> LogRegConfig:
     """Build a LogRegConfig from command-line options (unset options keep their defaults)."""
     defaults = LogRegConfig()
     p = argparse.ArgumentParser(description="Train the logistic regression maintenance model.")
-    u.add_common_args(p, defaults)
+    p.add_argument("--no-tune", action="store_true", help="skip the hyperparameter grid search")
     p.add_argument("--no-splines", action="store_true", help="use plain scaled features (original model)")
     p.add_argument("--n-knots", type=int, default=defaults.spline_n_knots, help="spline knots per feature")
     p.add_argument("--C", type=float, default=defaults.C, help="inverse regularisation strength")
+    p.add_argument("--threshold-metric", default=defaults.threshold_metric,
+                   choices=[*u.THRESHOLD_SCORERS, "none"],
+                   help=f"metric used to tune the decision threshold; 'none' keeps {cfg.DEFAULT_THRESHOLD}")
+    p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
+    p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
+    p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
+                   help=f"where to save the fitted model (default: {defaults.save_model_path})")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
     a = p.parse_args(argv)
 
     return LogRegConfig(
-        **u.common_config_args(a),
-        use_splines=not a.no_splines,
+        tune=defaults.tune and not a.no_tune,
+        use_splines=defaults.use_splines and not a.no_splines,
         spline_n_knots=a.n_knots,
         C=a.C,
+        threshold_metric=None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,
         categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
+        cv_folds=a.cv_folds,
+        save_model_path=None if a.no_save else a.save_model,
     )
 
 

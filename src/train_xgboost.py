@@ -6,8 +6,8 @@ Model: XGBoost (gradient boosted trees).
 Why the model is built this way (findings from the EDA):
 - The label is driven by single-feature thresholds (temperature > 90 or |vibration| > 80
   always means maintenance) with no interactions between features. Shallow trees
-  (depth 1-3) capture exactly that; deeper trees add nothing (CV PR AUC 0.610 at depth 6
-  vs 0.611 for the best shallow setting, see docs/XGBoost/xgboost_metrics.json).
+  (depth 1-3) capture exactly that; the previous depth-6 trees add nothing
+  (CV PR AUC 0.610 at depth 6 vs 0.613 at depth 3, see src/xgboost_report.py).
 - XGBoost handles missing values itself: at every split it learns which branch missing
   temperatures should go down. So temperatures are NOT imputed (no leakage, and the
   "missing may hide a high reading" signal is kept).
@@ -26,9 +26,6 @@ Why the model is built this way (findings from the EDA):
 - After evaluation the script reports which features matter (gain importance and permutation
   importance on the test set), as the problem statement requires.
 
-All default settings, including the hyperparameter grid, are in config.XGBOOST and the shared
-tuning section of config.py; the options below override them per run.
-
 Usage (from the repository root):
     python src/train_xgboost.py                          # tuned model (default)
     python src/train_xgboost.py --no-tune                # single fit with the defaults
@@ -42,6 +39,7 @@ so `python src/evaluate.py` can compare it with the other models without retrain
 """
 
 import argparse
+import copy
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -56,31 +54,44 @@ import data_pipeline
 import evaluate
 import utils as u
 
-NAME = "XGBoost"                      # display name, key of config.MODEL_FILES
-DEFAULTS = cfg.XGBOOST
-
 
 @dataclass
-class XGBConfig(u.TrainConfig):
-    """All settings for the XGBoost pipeline. Defaults: config.XGBOOST.
+class XGBConfig:
+    """All settings for the XGBoost pipeline, in one place.
 
-    Inherits the features, tuning and output settings shared by every model (utils.TrainConfig).
+    The defaults come from the XGB_ settings in config.py (documented there); edit them
+    there. Pass values here only to change a single run (the command-line options do this).
     """
 
-    # --- classifier (used as is with --no-tune; the grid overrides them when tuning) ---
-    n_estimators: int = DEFAULTS["n_estimators"]
-    max_depth: int = DEFAULTS["max_depth"]
-    learning_rate: float = DEFAULTS["learning_rate"]
-    min_child_weight: float = DEFAULTS["min_child_weight"]
-    subsample: float = DEFAULTS["subsample"]
-    colsample_bytree: float = DEFAULTS["colsample_bytree"]
-    reg_lambda: float = DEFAULTS["reg_lambda"]
-    balance_classes: bool = DEFAULTS["balance_classes"]
-    xgb_n_jobs: int = DEFAULTS["xgb_n_jobs"]
+    # --- features ---
+    numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
+    # Empty by default: machine_id has no predictive signal.
+    categorical_features: list[str] = field(default_factory=list)
 
-    # --- tuning and output (overriding utils.TrainConfig) ---
-    param_grid: dict = field(default_factory=lambda: u.copy_grid(DEFAULTS["param_grid"]))
-    save_model_path: str | None = field(default_factory=lambda: u.model_path(NAME))
+    # --- classifier ---
+    n_estimators: int = cfg.XGB_N_ESTIMATORS
+    max_depth: int = cfg.XGB_MAX_DEPTH
+    learning_rate: float = cfg.XGB_LEARNING_RATE
+    min_child_weight: float = cfg.XGB_MIN_CHILD_WEIGHT
+    subsample: float = cfg.XGB_SUBSAMPLE
+    colsample_bytree: float = cfg.XGB_COLSAMPLE_BYTREE
+    reg_lambda: float = cfg.XGB_REG_LAMBDA
+    balance_classes: bool = cfg.XGB_BALANCE_CLASSES
+    eval_metric: str = cfg.XGB_EVAL_METRIC
+    xgb_n_jobs: int = cfg.XGB_THREADS
+
+    # --- tuning (cross-validation on the training set only) ---
+    tune: bool = cfg.XGB_TUNE
+    param_grid: dict = field(default_factory=lambda: copy.deepcopy(cfg.XGB_PARAM_GRID))
+    tune_scoring: str = cfg.XGB_TUNE_SCORING
+    threshold_metric: str | None = cfg.XGB_THRESHOLD_METRIC
+    cv_folds: int = cfg.XGB_CV_FOLDS
+    n_jobs: int = cfg.XGB_N_JOBS
+    random_state: int = cfg.RANDOM_STATE
+
+    # --- reporting / output ---
+    importance_repeats: int = cfg.XGB_IMPORTANCE_REPEATS
+    save_model_path: str | None = field(default_factory=lambda: u.model_path("XGBoost"))  # None = do not save
 
 
 def build_preprocessor(config: XGBConfig) -> ColumnTransformer:
@@ -108,7 +119,7 @@ def build_xgboost_model(config: XGBConfig | None = None, scale_pos_weight: float
         colsample_bytree=config.colsample_bytree,
         reg_lambda=config.reg_lambda,
         scale_pos_weight=scale_pos_weight,  # XGBoost's version of class_weight="balanced"
-        eval_metric="aucpr",
+        eval_metric=config.eval_metric,
         n_jobs=config.xgb_n_jobs,
         random_state=config.random_state,
     )
@@ -119,8 +130,14 @@ def fit_model(config: XGBConfig, X_train: pd.DataFrame, y_train: pd.Series) -> B
     """Fit the pipeline. With config.tune, search hyperparameters, then tune the decision threshold."""
     data_pipeline.check_no_leakage([*config.numeric_features, *config.categorical_features])
     scale_pos_weight = (y_train == 0).sum() / (y_train == 1).sum() if config.balance_classes else 1.0
-    return u.tune_and_fit(build_xgboost_model(config, scale_pos_weight), X_train, y_train,
-                          **config.tuning_kwargs())
+    return u.tune_and_fit(
+        build_xgboost_model(config, scale_pos_weight), X_train, y_train,
+        param_grid=config.param_grid if config.tune else None,
+        tune_scoring=config.tune_scoring,
+        threshold_metric=config.threshold_metric,
+        cv_folds=config.cv_folds,
+        n_jobs=config.n_jobs,
+    )
 
 
 def report_gain_importance(model: BaseEstimator) -> pd.Series:
@@ -153,32 +170,52 @@ def report_feature_importance(model: BaseEstimator, X_test: pd.DataFrame, y_test
 
 
 def run_train(config: XGBConfig | None = None) -> BaseEstimator:
-    """Load the data, fit the model, print its test-set evaluation and feature importance, and
-    save it. Missing temperatures stay NaN: XGBoost handles missing values natively."""
+    """Load the data, fit the model, print its test-set evaluation and feature importance."""
     config = config or XGBConfig()
-    return u.train_evaluate_save(NAME, config, fit_model, report=report_feature_importance)
+    # Missing temperatures stay NaN: XGBoost handles missing values natively.
+    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+
+    model = fit_model(config, X_train, y_train)
+
+    evaluate.evaluate(model, X_test, y_test, name="XGBoost")
+    report_feature_importance(model, X_test, y_test, config)
+
+    if config.save_model_path:
+        u.save_model(model, config.save_model_path)
+    return model
 
 
 def parse_args(argv: list[str] | None = None) -> XGBConfig:
     """Build an XGBConfig from command-line options (unset options keep their defaults).
 
-    Note: with tuning on (the default) the grid in XGBConfig.param_grid overrides --max-depth,
+    Note: with tuning on (the default) the grid in cfg.XGB_PARAM_GRID overrides --max-depth,
     --learning-rate and --n-estimators; those flags only take effect together with --no-tune.
     """
     defaults = XGBConfig()
     p = argparse.ArgumentParser(description="Train the XGBoost maintenance model.")
-    u.add_common_args(p, defaults)
+    p.add_argument("--no-tune", action="store_true", help="skip the hyperparameter grid search")
     p.add_argument("--max-depth", type=int, default=defaults.max_depth)
     p.add_argument("--learning-rate", type=float, default=defaults.learning_rate)
     p.add_argument("--n-estimators", type=int, default=defaults.n_estimators)
+    p.add_argument("--threshold-metric", default=defaults.threshold_metric,
+                   choices=[*u.THRESHOLD_SCORERS, "none"],
+                   help=f"metric used to tune the decision threshold; 'none' keeps {cfg.DEFAULT_THRESHOLD}")
+    p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
+    p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
+    p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
+                   help=f"where to save the fitted model (default: {defaults.save_model_path})")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
     a = p.parse_args(argv)
 
     return XGBConfig(
-        **u.common_config_args(a),
+        tune=defaults.tune and not a.no_tune,
         max_depth=a.max_depth,
         learning_rate=a.learning_rate,
         n_estimators=a.n_estimators,
+        threshold_metric=None if a.threshold_metric == "none" else a.threshold_metric,
         categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
+        cv_folds=a.cv_folds,
+        save_model_path=None if a.no_save else a.save_model,
     )
 
 

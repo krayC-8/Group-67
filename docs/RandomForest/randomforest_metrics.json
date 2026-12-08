@@ -52,14 +52,14 @@
     {
       "min_samples_leaf": 1,
       "machine_id": "included",
-      "cv_pr_auc": 0.5976366838125915,
-      "cv_std": 0.008550496917942782
+      "cv_pr_auc": 0.597636670551872,
+      "cv_std": 0.008550493103963419
     },
     {
       "min_samples_leaf": 1,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.5906643579031852,
-      "cv_std": 0.008034845811318274
+      "cv_pr_auc": 0.5906643353153752,
+      "cv_std": 0.00803481533043268
     }
   ],
   "used_setting_cv_pr_auc": 0.6102508124559128,
@@ -133,7 +133,7 @@
       "max_avg_proba": 0.7692277285558363
     },
     "high_temperature_flag": {
-      "min_avg_proba": 0.4000049468516777,
+      "min_avg_proba": 0.40000494685167776,
       "max_avg_proba": 0.6865910678962192
     },
     "high_vibration_flag": {
@@ -168,7 +168,7 @@
   "false_positives": 0,
   "leaky_model": {
     "pr_auc": 1.0,
-    "roc_auc": 0.9999999999999999,
+    "roc_auc": 1.0,
     "threshold": 0.5,
     "precision": 1.0,
     "recall": 1.0,

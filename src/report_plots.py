@@ -28,28 +28,23 @@ import data_pipeline
 import evaluate
 from evaluate import scores_at
 
-EXTREME = "Extreme reading (>90°C or >80 mm/s)"
+# Built from the config thresholds, so the label follows them if they change.
+EXTREME = f"Extreme reading (>{cfg.HIGH_TEMPERATURE_THRESHOLD:g}°C or >{cfg.HIGH_VIBRATION_THRESHOLD:g} mm/s)"
 HIDDEN = "Anomaly hidden by missing temperature"
 NO_SIGNAL = "No sensor signal"
 
 
 # ----------------------------------------------------------------------------- report set-up
 
-def start_report(name: str) -> tuple[str, str, str]:
-    """Create the report folders for a model and set the figure style.
+def start_report(fig_dir: str) -> None:
+    """Create a report's figure folder and set the figure style.
 
     Args:
-        name: The model's display name, a key of cfg.REPORT_DIRS.
-
-    Returns:
-        (out_dir, fig_dir, metrics_path): the report folder, its figures folder and the
-        path of its metrics JSON.
+        fig_dir: The model's figure folder (cfg.LOGREG_FIGURE_DIR, cfg.RF_FIGURE_DIR or
+            cfg.XGB_FIGURE_DIR); its metrics file is written next to it.
     """
-    out_dir, prefix = cfg.REPORT_DIRS[name]
-    fig_dir = os.path.join(out_dir, f"{prefix}_figures")
     os.makedirs(fig_dir, exist_ok=True)
     sns.set_theme(style="whitegrid")
-    return out_dir, fig_dir, os.path.join(out_dir, f"{prefix}_metrics.json")
 
 
 def save(fig: plt.Figure, fig_dir: str, name: str) -> None:
@@ -133,7 +128,7 @@ def final_model_section(model: BaseEstimator, X_test: pd.DataFrame, y_test: pd.S
     section["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     section["threshold_cv_mcc"] = float(model.best_score_)
     section["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    section["at_default_threshold"] = scores_at(y_test, proba, 0.5)
+    section["at_default_threshold"] = scores_at(y_test, proba, cfg.DEFAULT_THRESHOLD)
 
     section["confusion_matrix"] = plot_confusion_matrix(y_test, pred, threshold, fig_dir)
     plot_pr_curve(y_test, proba, threshold, section["test"]["pr_auc"], name, fig_dir)
@@ -164,14 +159,14 @@ def plot_confusion_matrix(y_test: pd.Series, pred: np.ndarray, threshold: float,
 def plot_pr_curve(y_test: pd.Series, proba: np.ndarray, threshold: float, pr_auc: float,
                   model_name: str, fig_dir: str, threshold_label: str = "Tuned threshold") -> None:
     """Precision-recall curve with the random-classifier baseline and the operating points at
-    the model's threshold and (if different) the default 0.5."""
+    the model's threshold and (if different) cfg.DEFAULT_THRESHOLD."""
     prec, rec, _ = precision_recall_curve(y_test, proba)
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.plot(rec, prec, label=f"{model_name} (PR-AUC = {pr_auc:.3f})")
     ax.axhline(y_test.mean(), color="grey", linestyle="--", label=f"Random classifier ({y_test.mean():.3f})")
     points = [(threshold, "o", f"{threshold_label} {threshold:.3f}")]
-    if not np.isclose(threshold, 0.5):
-        points.append((0.5, "s", "Default threshold 0.5"))
+    if not np.isclose(threshold, cfg.DEFAULT_THRESHOLD):
+        points.append((cfg.DEFAULT_THRESHOLD, "s", f"Default threshold {cfg.DEFAULT_THRESHOLD}"))
     for t, marker, name in points:
         s = scores_at(y_test, proba, t)
         ax.plot(s["recall"], s["precision"], marker, markersize=9, label=name)
@@ -203,7 +198,7 @@ def plot_threshold_tradeoff(y_test: pd.Series, proba: np.ndarray, fig_dir: str,
     fig, ax = plt.subplots(figsize=(10, 5))
     for col in ["precision", "recall", "f1", "mcc"]:
         ax.plot(curve.threshold, curve[col], label=col.upper() if col == "mcc" else col.capitalize())
-    ax.axvline(0.5, color="grey", linestyle=":", label="Default 0.5")
+    ax.axvline(cfg.DEFAULT_THRESHOLD, color="grey", linestyle=":", label=f"Default {cfg.DEFAULT_THRESHOLD}")
     for t, label in marks:
         ax.axvline(t, color="red", linestyle="--", label=f"{label} {t:.3f}")
     ax.set_title("Metrics vs Decision Threshold (test set)")
@@ -382,7 +377,7 @@ def leaky_model_scores(leak_model: BaseEstimator, leaky: pd.DataFrame, split) ->
         split: The DataPipeline split, whose row indices select the train and test rows.
 
     Returns:
-        PR-AUC, ROC-AUC and the scores_at() metrics at the default 0.5 threshold.
+        PR-AUC, ROC-AUC and the scores_at() metrics at cfg.DEFAULT_THRESHOLD.
     """
     X_train, X_test, y_train, y_test = split
     leak_model.fit(leaky.loc[X_train.index], y_train)
@@ -390,5 +385,5 @@ def leaky_model_scores(leak_model: BaseEstimator, leaky: pd.DataFrame, split) ->
     return {
         "pr_auc": average_precision_score(y_test, leak_proba),
         "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
+        **scores_at(y_test, leak_proba, cfg.DEFAULT_THRESHOLD),
     }

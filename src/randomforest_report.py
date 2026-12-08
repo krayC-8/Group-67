@@ -2,19 +2,16 @@
 Generate the figures and numbers behind docs/RandomForest/RandomForest_Presentation.md.
 
 The model is trained exactly as in train_randomforest.py (same split, same grid, same folds,
-decision threshold tuned by cross-validated MCC). The grid search is run here to plot the
-cross-validated score of every setting in config.RANDOM_FOREST["param_grid"]; the final model
-is then fitted with the grid's best setting, as train_randomforest.py does.
+decision threshold tuned by cross-validated MCC). The grid search is repeated here only to plot
+the cross-validated score of every setting in train_randomforest.PARAM_GRID.
 
-Outputs (folders from config.REPORT_DIRS):
-    docs/RandomForest/randomforest_figures/*.png    figures
-    docs/RandomForest/randomforest_metrics.json     every number quoted in the presentation
+Outputs:
+    docs/RandomForest/randomforest_figures/*.png    figures (cfg.RF_FIGURE_DIR)
+    docs/RandomForest/randomforest_metrics.json     every number quoted in the presentation (cfg.RF_METRICS_FILE)
 
 Usage (from the repository root):
     python src/randomforest_report.py
 """
-
-from dataclasses import replace
 
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -29,10 +26,8 @@ import report_plots as rp
 import train_randomforest as trf
 import utils as u
 
-NAME = trf.NAME
-# Leaf size of the leakage-demonstration forest. Kept small on purpose: with the leaky columns
-# the forest needs no smoothing to reach a perfect score.
-LEAKY_DEMO_LEAF_SIZE = 5
+FIG_DIR = cfg.RF_FIGURE_DIR
+NAME = "Random forest"
 
 
 def impurity_importance(model: Pipeline) -> pd.Series:
@@ -46,22 +41,22 @@ def impurity_importance(model: Pipeline) -> pd.Series:
 
 def main() -> None:
     """Run every section of the random forest report and write its figures and metrics."""
-    _, fig_dir, metrics_path = rp.start_report(NAME)
+    rp.start_report(FIG_DIR)
     metrics: dict = {}
 
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
     X_train, X_test, y_train, y_test = pipe.split
-    config = trf.RFConfig()
-    cv = u.make_cv(config.cv_folds)   # the same time-ordered folds as train_randomforest.py
-    metrics["data"] = rp.data_summary(X_train, X_test, y_test, config.numeric_features)
+    features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
+    cv = u.make_cv(cfg.RF_CV_FOLDS)   # the same time-ordered folds as train_randomforest.py
+    metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
 
     # ---------------------------------------------------------------- 1. hyperparameter grid
     # The grid train_randomforest.py searches (min_samples_leaf x machine_id), scored by CV
     # PR-AUC on the training set. Same folds, so the best setting here is the one it picks.
     print("Grid search (min_samples_leaf x machine_id) ...")
     search = GridSearchCV(
-        trf.build_randomforest_model(config), trf.sklearn_param_grid(config),
-        scoring=config.tune_scoring, cv=cv, n_jobs=config.n_jobs,
+        trf.build_randomforest_model(), trf.PARAM_GRID,
+        scoring=cfg.RF_TUNE_SCORING, cv=cv, n_jobs=cfg.RF_CV_N_JOBS,
     ).fit(X_train, y_train)
     grid = pd.DataFrame(search.cv_results_)
     grid = pd.DataFrame({
@@ -81,47 +76,44 @@ def main() -> None:
         reference_label=f"Chosen (leaf={used.min_samples_leaf}, machine_id {used.machine_id}) ({used.cv_pr_auc:.3f})",
         ylim=(grid.cv_pr_auc.min() - 0.02, grid.cv_pr_auc.max() + 0.01),
         title=f"Cross-validated PR-AUC by Forest Setting (training set, {cv.n_splits} time-ordered folds)",
-        xlabel="min_samples_leaf", fig_dir=fig_dir,
+        xlabel="min_samples_leaf", fig_dir=FIG_DIR,
     )
 
-    # ---------------------------------------------------------------- 2. final model
-    # The grid's best setting, fitted on all training rows, then threshold tuning: what
-    # train_randomforest.py produces, without repeating the grid search.
-    print("Final model (best setting + threshold tuning) ...")
-    final_config = replace(config, tune=False, min_samples_leaf=int(used.min_samples_leaf),
-                           use_machine_id=used.machine_id == "included")
-    model = trf.fit_model(final_config, X_train, y_train)
-    section, pred = rp.final_model_section(model, X_test, y_test, NAME, fig_dir)
+    # ---------------------------------------------------------------- 2. final model (as trained)
+    print("Final model (as in train_randomforest.py: threshold tuned by CV MCC) ...")
+    model = trf.fit_model(X_train, y_train)
+    section, pred = rp.final_model_section(model, X_test, y_test, NAME, FIG_DIR)
     metrics.update(section)
 
     # ---------------------------------------------------------------- 3. feature importance
     imp = impurity_importance(u.find_pipeline(model))
     perm = evaluate.report_permutation_importance(
-        model, X_test, y_test, scoring=config.tune_scoring,
-        n_repeats=config.importance_repeats, random_state=config.random_state,
+        model, X_test, y_test, scoring=cfg.RF_TUNE_SCORING, random_state=cfg.RANDOM_STATE,
     )
     metrics["impurity_importance"] = imp.sort_values(ascending=False).to_dict()
     metrics["permutation_importance"] = perm["perm_mean"].to_dict()
-    rp.plot_importance_pair(imp, "Impurity Importance (share of total, machine_id summed)",
-                            "Share of impurity decrease", perm, fig_dir)
 
-    effects = rp.plot_feature_effects(model, X_train, config.numeric_features, fig_dir)
+    rp.plot_importance_pair(imp, "Impurity Importance (share of total, machine_id summed)",
+                            "Share of impurity decrease", perm, FIG_DIR)
+
+    effects = rp.plot_feature_effects(model, X_train, cfg.LIST_NUMERIC_FEATURES, FIG_DIR)
     metrics["feature_effect_range"] = rp.effect_ranges(effects)
 
     # ---------------------------------------------------------------- 4. error analysis
-    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, fig_dir))
+    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, FIG_DIR))
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     leak_model = Pipeline([
-        ("impute", SimpleImputer(strategy="median")),
-        ("clf", RandomForestClassifier(n_estimators=config.n_estimators, min_samples_leaf=LEAKY_DEMO_LEAF_SIZE,
-                                       class_weight=config.class_weight, n_jobs=-1,
-                                       random_state=config.random_state)),
+        ("impute", SimpleImputer(strategy=cfg.RF_IMPUTE_STRATEGY)),
+        ("clf", RandomForestClassifier(n_estimators=cfg.RF_N_ESTIMATORS,
+                                       min_samples_leaf=cfg.RF_REPORT_LEAK_MIN_SAMPLES_LEAF,
+                                       class_weight=cfg.RF_CLASS_WEIGHT, n_jobs=cfg.RF_N_JOBS,
+                                       random_state=cfg.RANDOM_STATE)),
     ])
     metrics["leaky_model"] = rp.leaky_model_scores(
         leak_model, rp.leaky_frame(pipe.cleaned, cfg.LIST_NUMERIC_FEATURES), pipe.split)
 
-    rp.write_metrics(metrics, metrics_path)
+    rp.write_metrics(metrics, cfg.RF_METRICS_FILE)
 
 
 if __name__ == "__main__":
