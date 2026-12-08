@@ -25,7 +25,7 @@ import seaborn as sns
 from sklearn.metrics import (
     accuracy_score, average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve,
 )
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
+from sklearn.model_selection import GridSearchCV, cross_val_score
 from xgboost import XGBClassifier
 
 import config as cfg
@@ -33,6 +33,7 @@ import data_pipeline
 import evaluate
 import report_plots as rp
 import train_xgboost as tx
+import utils as u
 from evaluate import scores_at
 
 FIG_DIR = cfg.XGB_FIGURE_DIR
@@ -54,7 +55,7 @@ def main() -> None:
     X_train, X_test, y_train, y_test = pipe.split
     config = tx.XGBConfig()
     spw = (y_train == 0).sum() / (y_train == 1).sum()
-    cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
+    cv = u.make_cv(config.cv_folds)   # the same time-ordered folds as the training script
     metrics["data"] = {
         "train_rows": len(X_train), "test_rows": len(X_test),
         "test_positives": int(y_test.sum()), "test_positive_rate": float(y_test.mean()),
@@ -90,7 +91,7 @@ def main() -> None:
     sns.barplot(data=grid_plot, x="max_depth", y="cv_pr_auc", hue="setting", ax=ax)
     ax.axhline(deep_cv.mean(), color="red", linestyle="--", label=f"max_depth={cfg.XGB_REPORT_REFERENCE_DEPTH} reference ({deep_cv.mean():.3f})")
     ax.set_ylim(grid.cv_pr_auc.min() - 0.01, grid.cv_pr_auc.max() + 0.005)
-    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {config.cv_folds} folds)")
+    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {cv.n_splits} time-ordered folds)")
     ax.set_xlabel("max_depth")
     ax.set_ylabel("CV PR-AUC")
     ax.legend(fontsize=8, loc="lower right")

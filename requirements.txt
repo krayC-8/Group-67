@@ -1,8 +1,12 @@
-pandas
-numpy
-matplotlib
-seaborn
-scikit-learn
-xgboost
-ipykernel
-nbconvert
+# Pinned: the models in saved_model/ are pickled with joblib and only load reliably with
+# these exact scikit-learn and XGBoost versions. TunedThresholdClassifierCV (used by every
+# model) needs scikit-learn >= 1.5. After upgrading any of these, retrain with ./run.sh.
+# Tested on Python 3.15.
+scikit-learn==1.9.1
+xgboost==3.4.1
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.2
+joblib==1.6.0
+matplotlib==3.11.2
+seaborn==0.13.2

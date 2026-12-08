@@ -16,62 +16,62 @@
     {
       "min_samples_leaf": 50,
       "machine_id": "included",
-      "cv_pr_auc": 0.609795295919209,
-      "cv_std": 0.006287225962264103
+      "cv_pr_auc": 0.6102508124559128,
+      "cv_std": 0.008305815232965854
     },
     {
       "min_samples_leaf": 50,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.6065646131197321,
-      "cv_std": 0.006828642023076343
+      "cv_pr_auc": 0.6084537465221436,
+      "cv_std": 0.00923797767316058
     },
     {
       "min_samples_leaf": 20,
       "machine_id": "included",
-      "cv_pr_auc": 0.6063441577972281,
-      "cv_std": 0.006912795622217988
+      "cv_pr_auc": 0.6069143770113039,
+      "cv_std": 0.006736952296088706
     },
     {
       "min_samples_leaf": 20,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.6038425918518879,
-      "cv_std": 0.007521020405470878
+      "cv_pr_auc": 0.6056361209657541,
+      "cv_std": 0.008399580207126339
     },
     {
       "min_samples_leaf": 5,
       "machine_id": "included",
-      "cv_pr_auc": 0.6033702926794733,
-      "cv_std": 0.007284660537855629
+      "cv_pr_auc": 0.6027240869170427,
+      "cv_std": 0.009039839725963951
     },
     {
       "min_samples_leaf": 5,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.6003049814628456,
-      "cv_std": 0.007632429946438085
+      "cv_pr_auc": 0.6021908853054359,
+      "cv_std": 0.006969687584746585
     },
     {
       "min_samples_leaf": 1,
       "machine_id": "included",
-      "cv_pr_auc": 0.5965162856323831,
-      "cv_std": 0.008931560055694681
+      "cv_pr_auc": 0.5976366838125915,
+      "cv_std": 0.008550496917942782
     },
     {
       "min_samples_leaf": 1,
       "machine_id": "excluded",
-      "cv_pr_auc": 0.5934322413831058,
-      "cv_std": 0.007739893910759327
+      "cv_pr_auc": 0.5906643557400202,
+      "cv_std": 0.0080348440886047
     }
   ],
-  "used_setting_cv_pr_auc": 0.6065646131197321,
+  "used_setting_cv_pr_auc": 0.6102508124559128,
   "best_setting": {
     "min_samples_leaf": 50,
     "machine_id": "included",
-    "cv_pr_auc": 0.609795295919209,
-    "cv_std": 0.006287225962264103
+    "cv_pr_auc": 0.6102508124559128,
+    "cv_std": 0.008305815232965854
   },
   "test": {
-    "pr_auc": 0.6163983787917091,
-    "roc_auc": 0.7256473837845065,
+    "pr_auc": 0.6153122766381697,
+    "roc_auc": 0.720700545269034,
     "recall": 0.4049233860838985,
     "precision": 1.0,
     "f1": 0.5764348292508493,
@@ -80,9 +80,9 @@
     "balanced_accuracy": 0.7024616930419493,
     "accuracy": 0.88155
   },
-  "threshold_cv_mcc": 0.5951956429047345,
+  "threshold_cv_mcc": 0.596391585226917,
   "at_tuned_threshold": {
-    "threshold": 0.7812460364630324,
+    "threshold": 0.6696952215734707,
     "precision": 1.0,
     "recall": 0.4049233860838985,
     "f1": 0.5764348292508493,
@@ -91,11 +91,11 @@
   },
   "at_default_threshold": {
     "threshold": 0.5,
-    "precision": 0.719626168224299,
-    "recall": 0.44486309972368754,
-    "f1": 0.5498292455759081,
-    "mcc": 0.48837551407425694,
-    "flagged": 2461
+    "precision": 0.8240695988400193,
+    "recall": 0.4282843506656619,
+    "f1": 0.5636363636363636,
+    "mcc": 0.5317259208421442,
+    "flagged": 2069
   },
   "confusion_matrix": [
     [
@@ -108,40 +108,41 @@
     ]
   ],
   "impurity_importance": {
-    "temperature": 0.3510430449176974,
-    "high_temperature_flag": 0.3029899071626099,
-    "vibration_magnitude": 0.23387267360097933,
-    "high_vibration_flag": 0.10098916471485382,
-    "temperature_missing": 0.011105209603859622
+    "temperature": 0.37952193290060354,
+    "high_temperature_flag": 0.29728812129781185,
+    "vibration_magnitude": 0.19373081384978427,
+    "high_vibration_flag": 0.09652601122721163,
+    "machine_id": 0.020962938165015123,
+    "temperature_missing": 0.011970182559573642
   },
   "permutation_importance": {
-    "high_temperature_flag": 0.12778496240962087,
-    "temperature": 0.03146176712586883,
-    "vibration_magnitude": 0.02940686746063186,
-    "temperature_missing": 0.016259935372941237,
-    "high_vibration_flag": 0.00264226796513809,
-    "machine_id": 0.0
+    "temperature": 0.13059774924492548,
+    "high_temperature_flag": 0.025637141785709215,
+    "vibration_magnitude": 0.025078109043717677,
+    "temperature_missing": 0.019149877773728695,
+    "high_vibration_flag": 0.0025344865559033592,
+    "machine_id": -0.00010294115107309932
   },
   "feature_effect_range": {
     "temperature": {
-      "min_avg_proba": 0.323834456802854,
-      "max_avg_proba": 0.6776086939287477
+      "min_avg_proba": 0.37560440130340406,
+      "max_avg_proba": 0.7257754509221798
     },
     "vibration_magnitude": {
-      "min_avg_proba": 0.34221047502415775,
-      "max_avg_proba": 0.7805290255490048
+      "min_avg_proba": 0.39806348944135983,
+      "max_avg_proba": 0.7692277285558362
     },
     "high_temperature_flag": {
-      "min_avg_proba": 0.39164904044240567,
-      "max_avg_proba": 0.7169186784193443
+      "min_avg_proba": 0.4000049468516777,
+      "max_avg_proba": 0.6865910678962192
     },
     "high_vibration_flag": {
-      "min_avg_proba": 0.40659077022657186,
-      "max_avg_proba": 0.658291802292689
+      "min_avg_proba": 0.4116733496468152,
+      "max_avg_proba": 0.6450262608057683
     },
     "temperature_missing": {
-      "min_avg_proba": 0.3982703755467562,
-      "max_avg_proba": 0.46913240088089003
+      "min_avg_proba": 0.4032875990086684,
+      "max_avg_proba": 0.47329621057132026
     }
   },
   "recall_by_case": [

@@ -17,8 +17,20 @@ JSON/TOML file. Import it as:
 # ---------------------------------------------------------------------------
 # Reproducibility and train/test split
 # ---------------------------------------------------------------------------
-RANDOM_STATE: int = 67          # seeds the models and CV folds (the train/test split is chronological)
+RANDOM_STATE: int = 67          # seeds the models and the bootstrap (the split and CV folds are chronological)
 TEST_SIZE: float = 0.2          # fraction of rows held out for the test set: the latest 20% by timestamp
+
+# ---------------------------------------------------------------------------
+# Evaluation
+# ---------------------------------------------------------------------------
+# Resamples of the test set for the bootstrap confidence intervals in evaluate.py.
+BOOTSTRAP_SAMPLES: int = 1000
+
+# Business cost of each error, for `--threshold-metric cost` and the cost column in the
+# model comparison. Only the ratio matters. ASSUMPTION, to be confirmed with the plant: a
+# missed failure (breakdown, unplanned downtime) costs 10x an unneeded inspection.
+COST_MISSED_FAILURE: float = 10.0   # false negative
+COST_FALSE_ALARM: float = 1.0       # false positive: one unneeded inspection
 
 # ---------------------------------------------------------------------------
 # Raw data
@@ -149,21 +161,22 @@ LOGREG_METRICS_FILE: str = "docs/LogisticRegression/logisticregression_metrics.j
 # ---------------------------------------------------------------------------
 RF_IMPUTE_STRATEGY: str = "median"   # as the EDA recommends: as accurate as the mean (MAE 8.09), robust to outliers
 RF_N_ESTIMATORS: int = 200
-# TEMPORARY (2026-12-08): raised from 5 to 50 until the random forest rework. Larger leaves
-# scored better in randomforest_report.py's settings check (CV PR-AUC 0.607 vs 0.600) and
-# shrink the saved model, which reached ~80 MB at leaf size 5.
+# Leaf size used with --no-tune. With tuning (the default) the grid below chooses it.
 RF_MIN_SAMPLES_LEAF: int = 50        # stops trees memorising single rows
 RF_CLASS_WEIGHT: str | None = "balanced"   # only ~20% of rows need maintenance
 RF_N_JOBS: int = -1                  # threads per forest (-1 = all cores)
 RF_CV_N_JOBS: int = 1                # parallel CV fits: 1, as the forest itself already uses every core
 
-# No grid search: the forest settings above are fixed. Only the threshold is tuned.
+# Tuning, by time-ordered cross-validation on the training set only. The grid tries every
+# leaf size below, each with and without machine_id (train_randomforest.PARAM_GRID). Small
+# leaves memorise single rows; large ones smooth the forest and keep the saved model small
+# (it reached ~80 MB at leaf size 5).
+RF_TUNE: bool = True
+RF_GRID_MIN_SAMPLES_LEAF: list = [1, 5, 20, 50]
 RF_THRESHOLD_METRIC: str | None = "mcc"   # key of utils.THRESHOLD_SCORERS; None keeps DEFAULT_THRESHOLD
 RF_CV_FOLDS: int = 5
-RF_TUNE_SCORING: str = "average_precision"   # = PR AUC, for the report's settings check and permutation importance
+RF_TUNE_SCORING: str = "average_precision"   # = PR AUC, for the grid search and permutation importance
 
-# randomforest_report.py only: leaf sizes in the settings check (each tried with and without machine_id).
-RF_REPORT_LEAF_SIZES: list = [1, 5, 20, 50]
 # randomforest_report.py only: leaf size of the leakage demo model. Still the old value 5, not
 # RF_MIN_SAMPLES_LEAF; set it to 50 and rerun the report to make the demo match the real model.
 RF_REPORT_LEAK_MIN_SAMPLES_LEAF: int = 5

@@ -137,7 +137,6 @@ def fit_model(config: XGBConfig, X_train: pd.DataFrame, y_train: pd.Series) -> B
         threshold_metric=config.threshold_metric,
         cv_folds=config.cv_folds,
         n_jobs=config.n_jobs,
-        random_state=config.random_state,
     )
 
 
@@ -209,7 +208,7 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
     a = p.parse_args(argv)
 
     return XGBConfig(
-        tune=not a.no_tune,
+        tune=defaults.tune and not a.no_tune,
         max_depth=a.max_depth,
         learning_rate=a.learning_rate,
         n_estimators=a.n_estimators,

@@ -8,7 +8,7 @@
 | Records | 100,000 readings from 50 machines, 13 columns |
 | Target | `maintenance_required` (0 = No, 1 = Yes) |
 | Objective | Predict whether a machine needs maintenance, to prevent failures and reduce unplanned downtime |
-| Full analysis | [`src/Group-67_EDA.ipynb`](../../src/Group-67_EDA.ipynb) |
+| Full analysis | [`eda.ipynb`](../../eda.ipynb) |
 
 **EDA flow:** 1 Overview → 2 Data quality → 3 Target → 4 Single features → 5 Categorical features → 6 Feature vs target → 7 Correlation → 8 Time → 9 Outliers → 10 Missing values → 11 Feature engineering → 12 Feature selection → 13 Recommendations
 

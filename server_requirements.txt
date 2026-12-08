@@ -1,1 +1,3 @@
-xgboost
+# The Jupyter image installs the same pinned versions as the pipeline image, so a model
+# trained in one loads in the other.
+-r requirements.txt

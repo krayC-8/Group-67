@@ -9,17 +9,25 @@ import os
 import joblib
 import pandas as pd
 from sklearn.base import BaseEstimator
-from sklearn.metrics import fbeta_score, make_scorer
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, TunedThresholdClassifierCV
+from sklearn.metrics import confusion_matrix, fbeta_score, make_scorer
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit, TunedThresholdClassifierCV
 from sklearn.pipeline import Pipeline
 
 import config as cfg
+
+
+def error_cost(y_true, y_pred) -> float:
+    """Average cost per reading of the errors in y_pred, using the costs in config.py:
+    each missed failure costs cfg.COST_MISSED_FAILURE, each false alarm cfg.COST_FALSE_ALARM."""
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    return (fn * cfg.COST_MISSED_FAILURE + fp * cfg.COST_FALSE_ALARM) / len(y_true)
 
 
 # Metrics the decision threshold can be tuned for. Short names map to sklearn scorers.
 # Precision and recall pull in opposite directions, so the choice is a trade-off:
 #   mcc / f1 / balanced_accuracy -> balanced alerts (few false alarms)
 #   f2                           -> recall-heavy (catch more cases, accept more false alarms)
+#   cost                         -> lowest business cost, from the error costs in config.py
 # Note: on this dataset only ~41% of maintenance cases show up in the sensors, so f2 /
 # recall push the threshold so low that almost every row is flagged (MCC ~0).
 THRESHOLD_SCORERS = {
@@ -29,7 +37,21 @@ THRESHOLD_SCORERS = {
     "balanced_accuracy": "balanced_accuracy",
     "recall":            "recall",
     "precision":         "precision",
+    # greater_is_better=False: sklearn maximises the negated cost, i.e. minimises the cost.
+    "cost":              make_scorer(error_cost, greater_is_better=False),
 }
+
+
+def make_cv(cv_folds:int=5) -> TimeSeriesSplit:
+    """Time-ordered cross-validation folds: each fold trains on earlier readings and
+    validates on the readings right after them, never on the past.
+
+    This matches the chronological train/test split (data_pipeline.chronological_split), so
+    tuning is validated the same way the final model is tested. It relies on the training
+    rows being in time order, which chronological_split guarantees. Use it for every CV
+    on the training set (training scripts and report scripts alike) so they agree.
+    """
+    return TimeSeriesSplit(n_splits=cv_folds)
 
 
 def tune_and_fit(
@@ -41,7 +63,6 @@ def tune_and_fit(
     threshold_metric:str|None="mcc",
     cv_folds:int=5,
     n_jobs:int=-1,
-    random_state:int=cfg.RANDOM_STATE,
 ) -> BaseEstimator:
     """Fit a classifier using the training data only:
     1. if param_grid is given, pick hyperparameters by cross-validated tune_scoring;
@@ -59,17 +80,17 @@ def tune_and_fit(
             imbalanced target.
         threshold_metric: Key of THRESHOLD_SCORERS to tune the decision threshold for.
             None keeps the default 0.5 cut-off.
-        cv_folds: Number of stratified folds for both the grid search and the threshold tuning.
+        cv_folds: Number of time-ordered folds (make_cv) for both the grid search and the
+            threshold tuning. X must be in chronological order.
         n_jobs: Parallel jobs for the CV fits (-1 = all cores).
-        random_state: Seed for the fold shuffling, so runs are reproducible.
 
     Returns:
         The fitted model: a TunedThresholdClassifierCV wrapping the (best) estimator if
         threshold_metric is set, otherwise the fitted estimator itself. Use
         find_pipeline() to get at the inner Pipeline.
     """
-    # The same seeded folds are used for both stages, so each stage sees the same splits.
-    cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
+    # The same time-ordered folds are used for both stages, so each stage sees the same splits.
+    cv = make_cv(cv_folds)
 
     # Stage 1: hyperparameters. GridSearchCV refits the best setting on all of X.
     if param_grid:

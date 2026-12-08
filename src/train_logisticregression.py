@@ -138,7 +138,6 @@ def fit_model(config: LogRegConfig, X_train: pd.DataFrame, y_train: pd.Series) -
         threshold_metric=config.threshold_metric,
         cv_folds=config.cv_folds,
         n_jobs=config.n_jobs,
-        random_state=config.random_state,
     )
 
 
@@ -176,8 +175,8 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
     a = p.parse_args(argv)
 
     return LogRegConfig(
-        tune=not a.no_tune,
-        use_splines=not a.no_splines,
+        tune=defaults.tune and not a.no_tune,
+        use_splines=defaults.use_splines and not a.no_splines,
         spline_n_knots=a.n_knots,
         C=a.C,
         threshold_metric=None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,

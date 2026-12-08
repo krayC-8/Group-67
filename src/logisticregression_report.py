@@ -22,7 +22,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
+from sklearn.model_selection import GridSearchCV, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -31,6 +31,7 @@ import data_pipeline
 import evaluate
 import report_plots as rp
 import train_logisticregression as tl
+import utils as u
 from evaluate import scores_at
 
 FIG_DIR = cfg.LOGREG_FIGURE_DIR
@@ -45,7 +46,7 @@ def main() -> None:
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
     X_train, X_test, y_train, y_test = pipe.split
     config = tl.LogRegConfig()
-    cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
+    cv = u.make_cv(config.cv_folds)   # the same time-ordered folds as the training script
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, config.numeric_features)
 
     # ---------------------------------------------------------------- 1. hyperparameter grid
@@ -78,7 +79,7 @@ def main() -> None:
                label=f"No splines (straight lines) reference ({plain_cv.mean():.3f})")
     low = min(grid.cv_pr_auc.min(), plain_cv.mean())
     ax.set_ylim(low - 0.02, grid.cv_pr_auc.max() + 0.01)
-    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {config.cv_folds} folds)")
+    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {cv.n_splits} time-ordered folds)")
     ax.set_xlabel("C (inverse regularisation strength)")
     ax.set_ylabel("CV PR-AUC")
     ax.legend(fontsize=8, loc="lower right")

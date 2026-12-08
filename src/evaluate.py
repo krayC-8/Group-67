@@ -4,8 +4,10 @@ Evaluation of the fitted models, normally on the held-out test set.
 1. Shared helpers for the model scripts (train_*.py, xgboost_report.py):
    evaluate(), compute_scores(), scores_at(), report_permutation_importance().
 2. Model comparison (bottom of this file): loads the models the train_*.py scripts saved
-   in saved_model/, scores them all on the same test set and writes a comparison table,
-   confusion matrices, ROC / precision-recall curves and a metric chart. No retraining.
+   in saved_model/, scores them all on the same test set next to the EDA's fixed rule as a
+   baseline, and writes a comparison table (with bootstrap confidence intervals on PR AUC and
+   the error cost), confusion matrices, ROC / precision-recall curves and a metric chart.
+   No retraining.
 
 Usage (from the repository root, after running the train_*.py scripts once):
     python src/evaluate.py                                   # compare every saved model
@@ -184,20 +186,31 @@ MODEL_STYLES: list = [
     {"color": "#f47230", "linestyle": "--"},   # orange, dashed
     {"color": "#00b894", "linestyle": ":"},    # aqua,   dotted
 ]
+BASELINE_STYLE = {"color": "#8c8c8c", "linestyle": "-."}   # grey, dash-dot: the rule, not a model
 TEXT_COLOR = "#191919"
 MUTED_COLOR = "#666666"     # reference lines (chance, base rate), axes
 GRID_COLOR = "#e6e6e6"
 
+# The fixed rule found in the EDA, scored as a baseline next to the models: flag a reading
+# when either threshold flag is set (temperature > 90 or |vibration| > 80, see config.py).
+# If the models only match it, that shows the rule is all the sensors can tell us.
+RULE_NAME = "Rule baseline"
+RULE_FLAGS = ["high_temperature_flag", "high_vibration_flag"]
+
+# Extra table columns (not in METRIC_LABELS, so not in the bar chart).
+CI_LOW, CI_HIGH = "PR AUC 95% CI low", "PR AUC 95% CI high"
+COST = "Cost per 1,000 readings"   # utils.error_cost with the costs in config.py; lower is better
+
 
 @dataclass
 class ModelResult:
-    """One saved model's predictions and scores on the test set."""
+    """One saved model's (or the rule's) predictions and scores on the test set."""
     name: str
     threshold: float        # decision threshold used for the hard predictions
-    proba: np.ndarray       # P(maintenance) per test row
+    proba: np.ndarray       # P(maintenance) per test row (0/1 for the rule)
     pred: np.ndarray        # 0/1 prediction per test row at `threshold`
     scores: dict            # compute_scores() output
-    saved_at: datetime      # when the model file was written (i.e. when it was trained)
+    saved_at: datetime|None # when the model file was written (None for the rule)
 
 
 def decision_threshold(model:BaseEstimator) -> float:
@@ -245,15 +258,73 @@ def score_models(models:dict, X:pd.DataFrame, y:pd.Series) -> list[ModelResult]:
     return results
 
 
-def comparison_table(results:list[ModelResult]) -> pd.DataFrame:
-    """One row per model: its decision threshold and every metric in METRIC_LABELS."""
-    rows = {r.name: {"Threshold": r.threshold, **{METRIC_LABELS[k]: v for k, v in r.scores.items()}}
-            for r in results}
+def score_rule(X:pd.DataFrame, y:pd.Series) -> ModelResult:
+    """Score the fixed EDA rule (RULE_FLAGS) as if it were a model.
+
+    Its "probability" is the 0/1 prediction itself, so its PR and ROC AUC come from a single
+    operating point. A reading with a missing temperature is not flagged for temperature.
+    """
+    pred = X[RULE_FLAGS].fillna(0).astype(bool).any(axis=1).astype(int).to_numpy()
+    return ModelResult(name=RULE_NAME, threshold=cfg.DEFAULT_THRESHOLD, proba=pred.astype(float), pred=pred,
+                       scores=compute_scores(y, pred, pred.astype(float)), saved_at=None)
+
+
+def bootstrap_pr_auc(y:pd.Series, results:list[ModelResult], n_samples:int=cfg.BOOTSTRAP_SAMPLES,
+                     random_state:int=cfg.RANDOM_STATE) -> pd.DataFrame:
+    """Resample the test rows with replacement and recompute every model's PR AUC.
+
+    All models are scored on the same resamples (a paired bootstrap), so the difference
+    between two models is measured on identical rows. Rows are resampled independently,
+    which suits this data: the EDA found no autocorrelation (lag-1 correlation < 0.006).
+
+    Returns:
+        DataFrame with one column per model and one row per resample.
+    """
+    rng = np.random.default_rng(random_state)
+    y = np.asarray(y)
+    samples = {r.name: [] for r in results}
+    for _ in range(n_samples):
+        idx = rng.integers(0, len(y), len(y))
+        for r in results:
+            samples[r.name].append(average_precision_score(y[idx], r.proba[idx]))
+    return pd.DataFrame(samples)
+
+
+def pr_auc_differences(boot:pd.DataFrame, best:str) -> pd.DataFrame:
+    """95% interval of (best model's PR AUC - other model's PR AUC) over the paired resamples.
+
+    An interval that contains 0 means the test set cannot tell the two apart.
+    """
+    rows = {}
+    for name in boot.columns:
+        if name == best:
+            continue
+        diff = boot[best] - boot[name]
+        low, high = diff.quantile([0.025, 0.975])
+        rows[name] = {"difference": diff.mean(), "low": low, "high": high,
+                      "distinguishable": not (low <= 0 <= high)}
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def comparison_table(results:list[ModelResult], y:pd.Series, boot:pd.DataFrame) -> pd.DataFrame:
+    """One row per model: its decision threshold, every metric in METRIC_LABELS, the bootstrap
+    95% interval of PR AUC and the error cost (utils.error_cost) per 1,000 readings."""
+    import utils as u
+
+    rows = {}
+    for r in results:
+        low, high = boot[r.name].quantile([0.025, 0.975])
+        rows[r.name] = {"Threshold": r.threshold,
+                        **{METRIC_LABELS[k]: v for k, v in r.scores.items()},
+                        CI_LOW: low, CI_HIGH: high,
+                        COST: 1000 * u.error_cost(y, r.pred)}
     return pd.DataFrame.from_dict(rows, orient="index").rename_axis("Model")
 
 
 def _style(name:str) -> dict:
     """The fixed colour/line style of a model (by its position in cfg.MODEL_FILES)."""
+    if name not in cfg.MODEL_FILES:
+        return BASELINE_STYLE
     return MODEL_STYLES[list(cfg.MODEL_FILES).index(name) % len(MODEL_STYLES)]
 
 
@@ -349,22 +420,44 @@ def plot_metric_bars(table:pd.DataFrame) -> plt.Figure:
 
 
 def _markdown_table(table:pd.DataFrame) -> str:
-    """Markdown version of the comparison table with the best value of each metric in bold."""
+    """Markdown version of the comparison table with the best value of each metric in bold.
+
+    The two CI columns are merged into one "[low, high]" column; the cost's best is its minimum.
+    """
+    table = table.copy()
+    ci = "PR AUC 95% CI"
+    table.insert(table.columns.get_loc(CI_LOW), ci,
+                 [f"[{lo:.3f}, {hi:.3f}]" for lo, hi in zip(table[CI_LOW], table[CI_HIGH])])
+    table = table.drop(columns=[CI_LOW, CI_HIGH])
     cols = list(table.columns)
     lines = ["| Model | " + " | ".join(cols) + " |", "|---|" + "---:|" * len(cols)]
     for name, row in table.iterrows():
         cells = []
         for c in cols:
-            text = f"{row[c]:.3f}"
-            if c != "Threshold" and row[c] == table[c].max():
+            if c == ci:
+                cells.append(row[c])
+                continue
+            text = f"{row[c]:.1f}" if c == COST else f"{row[c]:.3f}"
+            best = table[c].min() if c == COST else table[c].max()
+            if c != "Threshold" and row[c] == best:
                 text = f"**{text}**"
             cells.append(text)
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
-def write_report(results:list[ModelResult], table:pd.DataFrame, figures:dict, out_dir:str,
-                 n_test:int) -> None:
+def _differences_text(diffs:pd.DataFrame, best:str) -> str:
+    """Markdown list: how far each model's PR AUC is behind the best, with its 95% interval."""
+    lines = []
+    for name, d in diffs.iterrows():
+        verdict = "a real difference" if d.distinguishable else "not distinguishable (interval contains 0)"
+        lines.append(f"- {best} minus {name}: {d.difference:+.4f} "
+                     f"[{d.low:+.4f}, {d.high:+.4f}]: {verdict}")
+    return "\n".join(lines)
+
+
+def write_report(results:list[ModelResult], table:pd.DataFrame, diffs:pd.DataFrame, best:str,
+                 figures:dict, out_dir:str, n_test:int) -> None:
     """Save the figures as PNG, the table as CSV, and a Markdown summary linking them.
 
     Every run overwrites the same fixed file names, so rerunning never creates duplicates.
@@ -385,16 +478,30 @@ def write_report(results:list[ModelResult], table:pd.DataFrame, figures:dict, ou
     table.round(4).to_csv(os.path.join(out_dir, "model_comparison.csv"))
 
     trained = "\n".join(f"- {r.name}: `{cfg.MODEL_DIR}/{cfg.MODEL_FILES[r.name]}`, "
-                        f"saved {r.saved_at:%Y-%m-%d %H:%M}" for r in results)
+                        f"saved {r.saved_at:%Y-%m-%d %H:%M}" for r in results if r.saved_at)
     images = "\n\n".join(f"![{name}](figures/{name}.png)" for name in figures)
     md = f"""# Model comparison
 
 Generated by `python src/evaluate.py` from the saved models (no retraining).
-All models are scored on the same held-out test set ({n_test:,} rows). Best value per
-metric in **bold**. Threshold = the decision threshold each model uses (tuned on
-cross-validation over the training set; {cfg.DEFAULT_THRESHOLD} if not tuned).
+All models are scored on the same held-out test set ({n_test:,} rows, the latest 20% by time).
+Best value per metric in **bold**. Threshold = the decision threshold each model uses (tuned
+on time-ordered cross-validation over the training set; {cfg.DEFAULT_THRESHOLD} if not tuned).
+
+- **{RULE_NAME}**: no model, just the fixed rule from the EDA: flag a reading when
+  temperature > {cfg.HIGH_TEMPERATURE_THRESHOLD:g} or |vibration| > {cfg.HIGH_VIBRATION_THRESHOLD:g}.
+  Its PR and ROC AUC come from that single yes/no cut.
+- **PR AUC 95% CI**: bootstrap interval ({cfg.BOOTSTRAP_SAMPLES:,} resamples of the test rows).
+- **{COST}**: {cfg.COST_MISSED_FAILURE:g} per missed maintenance case + {cfg.COST_FALSE_ALARM:g}
+  per false alarm (assumed costs in `src/config.py`); lower is better.
 
 {_markdown_table(table)}
+
+## Are the PR AUC differences real?
+
+Paired bootstrap: every model is scored on the same {cfg.BOOTSTRAP_SAMPLES:,} resamples, and the
+difference to the best model ({best}) is taken on each one. 95% intervals:
+
+{_differences_text(diffs, best)}
 
 Models evaluated:
 {trained}
@@ -429,11 +536,17 @@ def run_comparison(names:list[str]|None=None, out_dir:str=cfg.COMPARISON_DIR, sh
 
     # Same chronological split as training. Every model imputes inside its own pipeline.
     _, X_test, _, y_test = data_pipeline.load_train_test()
-    results = score_models(models, X_test, y_test)
-    table = comparison_table(results)
+    results = score_models(models, X_test, y_test) + [score_rule(X_test, y_test)]
+    print(f"\nBootstrapping PR AUC ({cfg.BOOTSTRAP_SAMPLES:,} resamples) ...")
+    boot = bootstrap_pr_auc(y_test, results)
+    table = comparison_table(results, y_test, boot)
+    best = table["PR AUC"].idxmax()
+    diffs = pr_auc_differences(boot, best)
 
     print("\n=== Model comparison: test set ===")
     print(table.round(3).to_string())
+    print(f"\nPR AUC difference to the best model ({best}), paired bootstrap 95% interval:")
+    print(diffs.round(4).to_string())
 
     if not show:
         plt.switch_backend("Agg")  # write files only, no windows
@@ -443,7 +556,7 @@ def run_comparison(names:list[str]|None=None, out_dir:str=cfg.COMPARISON_DIR, sh
         "03_roc_curves":         plot_roc_curves(results, y_test),
         "04_pr_curves":          plot_pr_curves(results, y_test),
     }
-    write_report(results, table, figures, out_dir, n_test=len(y_test))
+    write_report(results, table, diffs, best, figures, out_dir, n_test=len(y_test))
     if show:
         plt.show()
     plt.close("all")
