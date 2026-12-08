@@ -39,6 +39,7 @@ so `python src/evaluate.py` can compare it with the other models without retrain
 """
 
 import argparse
+import copy
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -56,39 +57,40 @@ import utils as u
 
 @dataclass
 class XGBConfig:
-    """All settings for the XGBoost pipeline, in one place."""
+    """All settings for the XGBoost pipeline, in one place.
+
+    The defaults come from the XGB_ settings in config.py (documented there); edit them
+    there. Pass values here only to change a single run (the command-line options do this).
+    """
 
     # --- features ---
     numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
     # Empty by default: machine_id has no predictive signal.
     categorical_features: list[str] = field(default_factory=list)
 
-    # --- classifier (defaults = best values found by the grid below) ---
-    n_estimators: int = 200
-    max_depth: int = 3              # shallow: the signal is per-feature thresholds
-    learning_rate: float = 0.05
-    min_child_weight: float = 1.0
-    subsample: float = 1.0
-    colsample_bytree: float = 1.0
-    reg_lambda: float = 1.0
-    balance_classes: bool = True    # scale_pos_weight = negatives / positives (~4)
-    xgb_n_jobs: int = 1             # threads per model; parallelism comes from the CV below
+    # --- classifier ---
+    n_estimators: int = cfg.XGB_N_ESTIMATORS
+    max_depth: int = cfg.XGB_MAX_DEPTH
+    learning_rate: float = cfg.XGB_LEARNING_RATE
+    min_child_weight: float = cfg.XGB_MIN_CHILD_WEIGHT
+    subsample: float = cfg.XGB_SUBSAMPLE
+    colsample_bytree: float = cfg.XGB_COLSAMPLE_BYTREE
+    reg_lambda: float = cfg.XGB_REG_LAMBDA
+    balance_classes: bool = cfg.XGB_BALANCE_CLASSES
+    eval_metric: str = cfg.XGB_EVAL_METRIC
+    xgb_n_jobs: int = cfg.XGB_THREADS
 
     # --- tuning (cross-validation on the training set only) ---
-    tune: bool = True
-    param_grid: dict = field(default_factory=lambda: {
-        "clf__max_depth": [1, 2, 3],
-        "clf__learning_rate": [0.05, 0.1],
-        "clf__n_estimators": [200, 400],
-    })
-    tune_scoring: str = "average_precision"  # = PR AUC
-    threshold_metric: str | None = "mcc"     # key of utils.THRESHOLD_SCORERS; None keeps 0.5
-    cv_folds: int = 5
-    n_jobs: int = -1
+    tune: bool = cfg.XGB_TUNE
+    param_grid: dict = field(default_factory=lambda: copy.deepcopy(cfg.XGB_PARAM_GRID))
+    tune_scoring: str = cfg.XGB_TUNE_SCORING
+    threshold_metric: str | None = cfg.XGB_THRESHOLD_METRIC
+    cv_folds: int = cfg.XGB_CV_FOLDS
+    n_jobs: int = cfg.XGB_N_JOBS
     random_state: int = cfg.RANDOM_STATE
 
     # --- reporting / output ---
-    importance_repeats: int = 5            # shuffles per feature for permutation importance
+    importance_repeats: int = cfg.XGB_IMPORTANCE_REPEATS
     save_model_path: str | None = field(default_factory=lambda: u.model_path("XGBoost"))  # None = do not save
 
 
@@ -117,7 +119,7 @@ def build_xgboost_model(config: XGBConfig | None = None, scale_pos_weight: float
         colsample_bytree=config.colsample_bytree,
         reg_lambda=config.reg_lambda,
         scale_pos_weight=scale_pos_weight,  # XGBoost's version of class_weight="balanced"
-        eval_metric="aucpr",
+        eval_metric=config.eval_metric,
         n_jobs=config.xgb_n_jobs,
         random_state=config.random_state,
     )
@@ -187,7 +189,7 @@ def run_train(config: XGBConfig | None = None) -> BaseEstimator:
 def parse_args(argv: list[str] | None = None) -> XGBConfig:
     """Build an XGBConfig from command-line options (unset options keep their defaults).
 
-    Note: with tuning on (the default) the grid in XGBConfig.param_grid overrides --max-depth,
+    Note: with tuning on (the default) the grid in cfg.XGB_PARAM_GRID overrides --max-depth,
     --learning-rate and --n-estimators; those flags only take effect together with --no-tune.
     """
     defaults = XGBConfig()
@@ -198,7 +200,7 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
     p.add_argument("--n-estimators", type=int, default=defaults.n_estimators)
     p.add_argument("--threshold-metric", default=defaults.threshold_metric,
                    choices=[*u.THRESHOLD_SCORERS, "none"],
-                   help="metric used to tune the decision threshold; 'none' keeps 0.5")
+                   help=f"metric used to tune the decision threshold; 'none' keeps {cfg.DEFAULT_THRESHOLD}")
     p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
     p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
     p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",

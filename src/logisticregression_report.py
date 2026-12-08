@@ -26,14 +26,14 @@ from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_sco
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+import config as cfg
 import data_pipeline
 import evaluate
 import report_plots as rp
 import train_logisticregression as tl
 from evaluate import scores_at
 
-OUT_DIR = "docs/LogisticRegression"
-FIG_DIR = os.path.join(OUT_DIR, "logisticregression_figures")
+FIG_DIR = cfg.LOGREG_FIGURE_DIR
 NAME = "Logistic regression"
 
 
@@ -78,7 +78,7 @@ def main() -> None:
                label=f"No splines (straight lines) reference ({plain_cv.mean():.3f})")
     low = min(grid.cv_pr_auc.min(), plain_cv.mean())
     ax.set_ylim(low - 0.02, grid.cv_pr_auc.max() + 0.01)
-    ax.set_title("Cross-validated PR-AUC by Hyperparameter Setting (training set, 5 folds)")
+    ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {config.cv_folds} folds)")
     ax.set_xlabel("C (inverse regularisation strength)")
     ax.set_ylabel("CV PR-AUC")
     ax.legend(fontsize=8, loc="lower right")
@@ -98,7 +98,7 @@ def main() -> None:
     metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     metrics["threshold_cv_mcc"] = float(model.best_score_)
     metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
+    metrics["at_default_threshold"] = scores_at(y_test, proba, cfg.DEFAULT_THRESHOLD)
 
     metrics["confusion_matrix"] = rp.plot_confusion_matrix(y_test, pred, threshold, FIG_DIR)
     rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR)
@@ -131,21 +131,22 @@ def main() -> None:
     leaky = rp.leaky_frame(pipe.cleaned, config.numeric_features)
     leak_model = Pipeline([
         ("preprocess", ColumnTransformer([
-            ("num", Pipeline([("impute", SimpleImputer(strategy="median")),
+            ("num", Pipeline([("impute", SimpleImputer(strategy=config.impute_strategy)),
                               ("scale", StandardScaler())]), config.numeric_features),
             ("cat", OneHotEncoder(handle_unknown="ignore"), ["machine_status", "failure_type"]),
         ], remainder=StandardScaler())),
-        ("clf", LogisticRegression(class_weight="balanced", max_iter=2000, random_state=config.random_state)),
+        ("clf", LogisticRegression(class_weight=config.class_weight, max_iter=config.max_iter,
+                                   random_state=config.random_state)),
     ])
     leak_model.fit(leaky.loc[X_train.index], y_train)
     leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
     metrics["leaky_model"] = {
         "pr_auc": average_precision_score(y_test, leak_proba),
         "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
+        **scores_at(y_test, leak_proba, cfg.DEFAULT_THRESHOLD),
     }
 
-    rp.write_metrics(metrics, os.path.join(OUT_DIR, "logisticregression_metrics.json"))
+    rp.write_metrics(metrics, cfg.LOGREG_METRICS_FILE)
 
 
 if __name__ == "__main__":

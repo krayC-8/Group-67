@@ -21,7 +21,8 @@ import config as cfg
 import data_pipeline
 from evaluate import scores_at
 
-EXTREME = "Extreme reading (>90°C or >80 mm/s)"
+# Built from the config thresholds, so the label follows them if they change.
+EXTREME = f"Extreme reading (>{cfg.HIGH_TEMPERATURE_THRESHOLD:g}°C or >{cfg.HIGH_VIBRATION_THRESHOLD:g} mm/s)"
 HIDDEN = "Anomaly hidden by missing temperature"
 NO_SIGNAL = "No sensor signal"
 
@@ -67,8 +68,8 @@ def plot_pr_curve(y_test: pd.Series, proba: np.ndarray, threshold: float, pr_auc
     ax.plot(rec, prec, label=f"{model_name} (PR-AUC = {pr_auc:.3f})")
     ax.axhline(y_test.mean(), color="grey", linestyle="--", label=f"Random classifier ({y_test.mean():.3f})")
     points = [(threshold, "o", f"{threshold_label} {threshold:.3f}")]
-    if not np.isclose(threshold, 0.5):
-        points.append((0.5, "s", "Default threshold 0.5"))
+    if not np.isclose(threshold, cfg.DEFAULT_THRESHOLD):
+        points.append((cfg.DEFAULT_THRESHOLD, "s", f"Default threshold {cfg.DEFAULT_THRESHOLD}"))
     for t, marker, name in points:
         s = scores_at(y_test, proba, t)
         ax.plot(s["recall"], s["precision"], marker, markersize=9, label=name)
@@ -99,7 +100,7 @@ def plot_threshold_tradeoff(y_test: pd.Series, proba: np.ndarray, fig_dir: str,
     fig, ax = plt.subplots(figsize=(10, 5))
     for col in ["precision", "recall", "f1", "mcc"]:
         ax.plot(curve.threshold, curve[col], label=col.upper() if col == "mcc" else col.capitalize())
-    ax.axvline(0.5, color="grey", linestyle=":", label="Default 0.5")
+    ax.axvline(cfg.DEFAULT_THRESHOLD, color="grey", linestyle=":", label=f"Default {cfg.DEFAULT_THRESHOLD}")
     for t, label in marks:
         ax.axvline(t, color="red", linestyle="--", label=f"{label} {t:.3f}")
     ax.set_title("Metrics vs Decision Threshold (test set)")

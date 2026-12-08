@@ -82,7 +82,7 @@ All tuning uses **5-fold cross-validation on the training set only**. The test s
 - 11 of the 12 settings score between **0.600 and 0.611**, so the model is **not sensitive** to tuning. The top seven are within 0.003 of each other, well inside the fold-to-fold spread of ±0.007.
 - Only the weakest setting (depth 1 with a slow learning rate and few trees) underfits.
 - Shallow trees match the **depth-6** reference (0.611), which supports the EDA finding that the signal is simple thresholds.
-- The defaults in `XGBConfig` (depth 3, rate 0.05, 200 trees) were chosen on the earlier feature set. Training tunes by default, so the saved model uses the grid's best setting.
+- The XGBoost defaults in `src/config.py` (`XGB_MAX_DEPTH` etc.: depth 3, rate 0.05, 200 trees) were chosen on the earlier feature set. Training tunes by default, so the saved model uses the grid's best setting.
 
 **→ Next:** choose the probability cut-off that turns predictions into alerts.
 
@@ -233,7 +233,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 **Next steps**
 1. Agree the alert policy with stakeholders: the balanced MCC threshold or a recall-heavy threshold.
-2. Update the `XGBConfig` defaults to the grid's best setting, so `--no-tune` runs match the tuned model.
+2. Update the `XGB_` defaults in `src/config.py` to the grid's best setting, so `--no-tune` runs match the tuned model.
 
 ### Reproduce
 
