@@ -8,14 +8,19 @@ Public entry points:
 
 Functions starting with "__" are internal cleaning steps called by run_clean().
 All settings (file path, dtypes, expected ranges/categories, feature lists) come from config.py.
+
+Follows the preprocessing recommended by the EDA (docs/EDA/EDA_Presentation.md, section 13):
+dtypes -> drop leaky columns -> |vibration| -> keep outliers -> chronological split ->
+missing-temperature indicator -> threshold flags. Missing temperatures are NOT imputed here:
+imputation has to be fitted on the training rows only, so each model does it in its own
+pipeline (median for logistic regression and random forest; XGBoost handles NaN natively).
+Scaling and class weighting are also left to the model pipelines.
 """
-# TODO deal with the vibration issue
 # TODO LOWPRIO check if temperature values matches the moving average (no sudden drops, rise)
 
 print(" Loading Data Cleaning functions...",)
 import pandas as pd
 import config as cfg  # settings (file path, dtypes, ranges, features...) live in config.py
-from sklearn.model_selection import train_test_split
 
 # Derived columns other than the label. They are outputs of the same process as the label
 # (together they reproduce it exactly, see the EDA), so using any of them as a model input
@@ -164,46 +169,52 @@ def __warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
     if warnings: print("Number of warnings (categorical columns):", int(warnings))
     return 
 
-def __impute_col_temp(d:pd.DataFrame, colname:str="temperature") -> pd.DataFrame:
-    """Fill missing values in `colname` with that column's mean. Modifies `d` in place.
+def __add_vibration_magnitude(d:pd.DataFrame) -> pd.DataFrame:
+    """Add "vibration_magnitude" = |vibration|. Modifies `d` in place; raw "vibration" is kept.
 
-    The mean is taken over every row passed in. When called from run_clean (before the
-    train/test split) that includes test rows, which leaks a little test information into
-    training. Models should use run_clean(impute=False) and impute inside their pipeline.
-    """
-    # Perform mean imputation TODO use a better one if we can justify it
-    # ?can we use ffill (fill next null with previous valid number)?? 
-
-    # we use mean here because the number of outliers are not significant enough.
-    assert isinstance(d,pd.DataFrame)
-    d[colname] = d[colname].fillna(d[colname].mean())
-    return d
-
-def __fix_vib_negative_value(d:pd.DataFrame) -> pd.DataFrame:
-    """Replace "vibration" with its absolute value. Modifies `d` in place.
-
-    Assumes negative readings are positive readings with a sign error. Taking the absolute
-    value also means strongly negative and strongly positive readings (both of which
-    trigger the label, see train_xgboost.py) end up on the same side of the scale.
+    The EDA (section 9) found the negative readings are sign errors: their magnitudes and
+    maintenance rates match the positive readings, and strongly negative readings trigger
+    maintenance exactly like strongly positive ones. The magnitude is the model input; the
+    raw signed column stays in the frame for reports only.
     """
     assert isinstance(d, pd.DataFrame)
     assert "vibration" in d.columns, "Expected a column 'vibration', not found."
-    # Assume the negative values are just reported wrongly; as negative values.
-    # so the solution would be to convert it back to positive values.
-    d["vibration"] = d["vibration"].abs()
-
+    d["vibration_magnitude"] = d["vibration"].abs()
     return d
 
-def run_clean(d:pd.DataFrame, impute:bool=True) -> pd.DataFrame:
-    """Clean the raw data. With impute=False, missing temperatures are left as NaN
-    so a model pipeline can impute them after the train/test split (no leakage).
+def __add_threshold_flags(d:pd.DataFrame) -> pd.DataFrame:
+    """Add the engineered features from the EDA (section 11). Modifies `d` in place.
 
-    Steps, in order: dedupe -> set dtypes -> abs(vibration) -> range and category checks
-    (warnings only) -> optional mean imputation of temperature.
+    - high_temperature_flag: temperature > cfg.HIGH_TEMPERATURE_THRESHOLD (90 C). Every
+      reading above it needs maintenance; a linear model cannot learn that step by itself.
+      A missing temperature gives 0 (NaN > 90 is False).
+    - high_vibration_flag: vibration_magnitude > cfg.HIGH_VIBRATION_THRESHOLD (80 mm/s).
+    - temperature_missing: 1 if the temperature reading is missing. Some missing readings
+      hide high temperatures, so the fact that a value is missing is itself informative.
+
+    Each flag uses only its own row, so computing them before the train/test split does not
+    leak anything. Stored as 0/1 ints so they pass through the numeric model pipelines.
+    Must run before any imputation, or temperature_missing would always be 0.
+    """
+    assert isinstance(d, pd.DataFrame)
+    assert "vibration_magnitude" in d.columns, "Run __add_vibration_magnitude first."
+    d["high_temperature_flag"] = (d["temperature"] > cfg.HIGH_TEMPERATURE_THRESHOLD).astype(int)
+    d["high_vibration_flag"] = (d["vibration_magnitude"] > cfg.HIGH_VIBRATION_THRESHOLD).astype(int)
+    d["temperature_missing"] = d["temperature"].isna().astype(int)
+    return d
+
+def run_clean(d:pd.DataFrame) -> pd.DataFrame:
+    """Clean the raw data and add the engineered features.
+
+    Steps, in order: dedupe -> set dtypes -> add vibration_magnitude -> add threshold flags and
+    temperature_missing -> range and category checks (warnings only).
+
+    Missing temperatures are left as NaN: imputing here, before the train/test split, would
+    leak test rows into the imputed value. Each model imputes inside its own pipeline.
+    Outliers are kept, as the EDA recommends (they are the most informative readings).
 
     Args:
         d: Raw DataFrame from load_file. It is modified in place as well as returned.
-        impute: Fill missing temperatures with the column mean (see __impute_col_temp).
 
     Returns:
         The cleaned DataFrame, still containing the label and derived columns.
@@ -214,11 +225,10 @@ def run_clean(d:pd.DataFrame, impute:bool=True) -> pd.DataFrame:
     print(" Performing Data Cleaning..." )
     d = __dedupe(d)
     d = __set_dtypes(d)
-    d = __fix_vib_negative_value(d)
+    d = __add_vibration_magnitude(d)
+    d = __add_threshold_flags(d)
     __warn_numcol_ranges(d)
     __warn_catcol_categories(d)
-    if impute:
-        d = __impute_col_temp(d)  # FIXME MOVE THIS TO AFTER SPLITTING STEP (DATA LEAKAGE)
     print("Done")
     return d
 
@@ -265,29 +275,43 @@ def check_no_leakage(features) -> None:
     if leaked:
         raise ValueError(f"Target-leaking columns configured as features: {sorted(leaked)}")
 
-def load_train_test(impute:bool=True) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+def chronological_split(X:pd.DataFrame, y:pd.Series, timestamps:pd.Series,
+                        test_size:float=cfg.TEST_SIZE) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Split rows by time: the earliest (1 - test_size) for training, the latest test_size for testing.
+
+    This matches real use (train on the past, predict the future) and keeps future readings
+    out of training (EDA section 8). The original row index is kept, so the test rows can
+    still be looked up in the cleaned frame with .loc[X_test.index].
+
+    Returns:
+        X_train, X_test, y_train, y_test, each in chronological order.
+    """
+    assert 0 < test_size < 1, "test_size must be a fraction between 0 and 1."
+    order = timestamps.sort_values(kind="stable").index
+    X, y = X.loc[order], y.loc[order]
+    cut = int(round(len(X) * (1 - test_size)))
+    return X.iloc[:cut], X.iloc[cut:], y.iloc[:cut], y.iloc[cut:]
+
+def load_train_test() -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
     """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test.
 
-    impute=False keeps missing values as NaN, for models that impute inside their own pipeline.
-
     This is the single source of the train/test split: every train_*.py script calls it,
-    so all models see the same rows. The split is stratified on the label and seeded with
-    cfg.RANDOM_STATE; the test fraction is cfg.TEST_SIZE.
+    so all models see the same rows. The split is chronological (see chronological_split);
+    the test fraction is cfg.TEST_SIZE. Missing temperatures are still NaN, for the model
+    pipelines to impute using the training rows only.
 
     Returns:
         X_train, X_test: DataFrames with cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES.
         y_train, y_test: Series of 0/1 ints (1 = maintenance required).
     """
     d = load_file(cfg.FILEPATH)
-    d = run_clean(d, impute=impute)
+    d = run_clean(d)
     features, labels = run_feature_label_split(d)
-    X = features[cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES]
+    feature_cols = cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES
+    check_no_leakage(feature_cols)
+    X = features[feature_cols]
     # 0/1 ints rather than bools: XGBoost expects integer class labels.
     y = labels[cfg.LABEL_COLUMN].astype(int)
-
-    # stratify keeps the same maintenance/no-maintenance ratio in train and test.
-    return train_test_split(
-        X, y, test_size=cfg.TEST_SIZE, stratify=y, random_state=cfg.RANDOM_STATE
-    )
+    return chronological_split(X, y, features[cfg.TIMESTAMP_COLUMN])
 
 print("Done!")

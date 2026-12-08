@@ -427,8 +427,8 @@ def run_comparison(names:list[str]|None=None, out_dir:str=cfg.COMPARISON_DIR, sh
     if not models:
         raise SystemExit("No saved models found. Run the train_*.py scripts first.")
 
-    # Same split as training (fixed seed). impute=False: every model imputes inside its pipeline.
-    _, X_test, _, y_test = data_pipeline.load_train_test(impute=False)
+    # Same chronological split as training. Every model imputes inside its own pipeline.
+    _, X_test, _, y_test = data_pipeline.load_train_test()
     results = score_models(models, X_test, y_test)
     table = comparison_table(results)
 

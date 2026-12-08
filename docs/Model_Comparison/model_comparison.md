@@ -7,14 +7,14 @@ cross-validation over the training set; 0.5 if not tuned).
 
 | Model | Threshold | PR AUC | ROC AUC | Recall | Precision | F1 | F2 | MCC | Balanced accuracy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Logistic regression | 0.850 | 0.615 | **0.725** | 0.406 | **0.997** | **0.577** | 0.460 | **0.594** | **0.703** |
-| Random forest | 0.500 | 0.601 | 0.708 | **0.412** | 0.921 | 0.570 | **0.463** | 0.566 | 0.702 |
-| XGBoost | 0.762 | **0.616** | 0.724 | 0.405 | 0.995 | 0.575 | 0.459 | 0.592 | 0.702 |
+| Logistic regression | 0.550 | 0.618 | 0.723 | 0.405 | **1.000** | 0.576 | 0.460 | 0.594 | 0.702 |
+| Random forest | 0.781 | 0.616 | 0.726 | 0.405 | **1.000** | 0.576 | 0.460 | 0.594 | 0.702 |
+| XGBoost | 0.603 | **0.618** | **0.727** | **0.405** | **1.000** | **0.577** | **0.460** | **0.594** | **0.703** |
 
 Models evaluated:
-- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-08 09:32
-- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-08 09:32
-- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-08 09:32
+- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-08 14:49
+- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-08 18:12
+- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-08 14:50
 
 ![01_metric_comparison](figures/01_metric_comparison.png)
 
