@@ -224,7 +224,7 @@ The partial-dependence plot shows the average prediction as one column is change
 
 **How to use it:** treat the model as a **high-precision alert system**. When it fires, maintenance is needed. It cannot detect the roughly 60% of maintenance cases that leave no trace in temperature or vibration.
 
-**Compared with the other models:** level with logistic regression on PR-AUC (0.618) and ahead of the random forest (0.605). All three raise the same alerts at their tuned thresholds. See the [model comparison](../Model_Comparison/model_comparison.md).
+**Compared with the other models:** level with logistic regression on PR-AUC (0.618) and the random forest (0.616). All three raise the same alerts at their tuned thresholds. See the [model comparison](../Model_Comparison/model_comparison.md).
 
 **Limitations**
 - The recall ceiling comes from the data, not the model. Higher recall needs **new information**, such as maintenance logs, operator reports or higher-frequency sensor data.

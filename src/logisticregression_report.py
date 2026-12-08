@@ -42,7 +42,8 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
+    X_train, X_test, y_train, y_test = pipe.split
     config = tl.LogRegConfig()
     cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, config.numeric_features)
@@ -124,10 +125,10 @@ def main() -> None:
     }
 
     # ---------------------------------------------------------------- 4. error analysis
-    metrics.update(rp.recall_by_case(X_test, y_test, pred, FIG_DIR))
+    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, FIG_DIR))
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
-    leaky = rp.leaky_frame(config.numeric_features)
+    leaky = rp.leaky_frame(pipe.cleaned, config.numeric_features)
     leak_model = Pipeline([
         ("preprocess", ColumnTransformer([
             ("num", Pipeline([("impute", SimpleImputer(strategy="median")),

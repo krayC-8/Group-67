@@ -169,9 +169,14 @@ def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: 
     return effects
 
 
-def recall_by_case(X_test: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fig_dir: str) -> dict:
-    """Split the test-set maintenance cases by whether the sensors show them, and plot recall per group."""
-    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH)).loc[X_test.index]
+def recall_by_case(test_rows: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fig_dir: str) -> dict:
+    """Split the test-set maintenance cases by whether the sensors show them, and plot recall per group.
+
+    Args:
+        test_rows: Every cleaned column for the test rows, in the same order as y_test and
+            pred (DataPipeline.test_rows()). Needed for anomaly_flag, which the model never sees.
+    """
+    raw = test_rows
     case = np.select(
         [
             (raw["high_temperature_flag"] == 1) | (raw["high_vibration_flag"] == 1),
@@ -180,7 +185,7 @@ def recall_by_case(X_test: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fi
         [EXTREME, HIDDEN],
         default=NO_SIGNAL,
     )
-    case = pd.Series(case, index=X_test.index)
+    case = pd.Series(case, index=test_rows.index)
     positives = y_test == 1
     by_case = (
         pd.DataFrame({"case": case[positives], "caught": pred[positives.values] == 1})
@@ -207,13 +212,16 @@ def recall_by_case(X_test: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fi
     }
 
 
-def leaky_frame(numeric_features: list) -> pd.DataFrame:
+def leaky_frame(cleaned: pd.DataFrame, numeric_features: list) -> pd.DataFrame:
     """All rows, with the sensor features plus the leaky derived columns encoded as numbers.
 
     Deliberately bypasses data_pipeline.check_no_leakage, to show what the guard prevents.
+
+    Args:
+        cleaned: The full cleaned frame (DataPipeline.cleaned). It is not modified.
+        numeric_features: Sensor columns to keep alongside the leaky ones.
     """
-    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH))
-    leaky = full[numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
+    leaky = cleaned[numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
     for col in ["machine_status", "failure_type"]:
         leaky[col] = leaky[col].cat.codes
     leaky["anomaly_flag"] = leaky["anomaly_flag"].astype(int)

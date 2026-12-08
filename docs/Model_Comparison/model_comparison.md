@@ -12,9 +12,9 @@ cross-validation over the training set; 0.5 if not tuned).
 | XGBoost | 0.603 | **0.618** | **0.727** | **0.405** | **1.000** | **0.577** | **0.460** | **0.594** | **0.703** |
 
 Models evaluated:
-- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-08 14:49
-- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-08 18:12
-- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-08 14:50
+- Logistic regression: `saved_model/logistic_regression.joblib`, saved 2026-12-08 20:21
+- Random forest: `saved_model/random_forest.joblib`, saved 2026-12-08 20:22
+- XGBoost: `saved_model/xgboost.joblib`, saved 2026-12-08 20:23
 
 ![01_metric_comparison](figures/01_metric_comparison.png)
 
