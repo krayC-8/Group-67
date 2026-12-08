@@ -54,7 +54,8 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
+    X_train, X_test, y_train, y_test = pipe.split
     features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
     cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=cfg.RANDOM_STATE)
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
@@ -138,10 +139,10 @@ def main() -> None:
     }
 
     # ---------------------------------------------------------------- 4. error analysis
-    metrics.update(rp.recall_by_case(X_test, y_test, pred, FIG_DIR))
+    metrics.update(rp.recall_by_case(pipe.test_rows(), y_test, pred, FIG_DIR))
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
-    leaky = rp.leaky_frame(cfg.LIST_NUMERIC_FEATURES)
+    leaky = rp.leaky_frame(pipe.cleaned, cfg.LIST_NUMERIC_FEATURES)
     leak_model = Pipeline([
         ("impute", SimpleImputer(strategy="median")),
         ("clf", RandomForestClassifier(n_estimators=200, min_samples_leaf=5, class_weight="balanced",

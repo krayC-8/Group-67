@@ -2,12 +2,13 @@
 The objective of this is to import and clean the data.
 
 Public entry points:
-    load_train_test()   load + clean + split, returns X_train, X_test, y_train, y_test (used by train_*.py)
+    DataPipeline        load + clean + split once, then hand out the results (see the class docstring)
+    load_train_test()   shortcut for DataPipeline().split: X_train, X_test, y_train, y_test (used by train_*.py)
     load_file(), run_clean(), run_feature_label_split()   the individual steps, for notebooks/reports
     check_no_leakage()  guard against derived (leaky) columns being used as model inputs
 
-Functions starting with "__" are internal cleaning steps called by run_clean().
-All settings (file path, dtypes, expected ranges/categories, feature lists) come from config.py.
+Functions starting with "_" are internal cleaning steps called by run_clean().
+All default settings (file path, dtypes, expected ranges/categories, feature lists) come from config.py.
 
 Follows the preprocessing recommended by the EDA (docs/EDA/EDA_Presentation.md, section 13):
 dtypes -> drop leaky columns -> |vibration| -> keep outliers -> chronological split ->
@@ -18,14 +19,127 @@ Scaling and class weighting are also left to the model pipelines.
 """
 # TODO LOWPRIO check if temperature values matches the moving average (no sudden drops, rise)
 
-print(" Loading Data Cleaning functions...",)
+from functools import cached_property
+from typing import NamedTuple
+
 import pandas as pd
+from pandas.api.types import is_float_dtype, is_integer_dtype
+
 import config as cfg  # settings (file path, dtypes, ranges, features...) live in config.py
 
 # Derived columns other than the label. They are outputs of the same process as the label
 # (together they reproduce it exactly, see the EDA), so using any of them as a model input
 # is target leakage.
 LEAKY_COLUMNS = frozenset(cfg.LIST_DERIVED_COLUMNS) - {cfg.LABEL_COLUMN}
+
+
+class Split(NamedTuple):
+    """The train/test split. Unpacks like a tuple: X_train, X_test, y_train, y_test = split."""
+    X_train: pd.DataFrame
+    X_test: pd.DataFrame
+    y_train: pd.Series
+    y_test: pd.Series
+
+
+class DataPipeline:
+    """Load, clean and split the data once, and hand out the results.
+
+    Every result is computed the first time it is used and then cached on the instance, so
+    one DataPipeline reads and cleans the CSV at most once, however many of its attributes a
+    script uses. All of them come from the same cleaned frame, so the rows always line up.
+
+    Attributes (computed on first use):
+        raw:     the CSV as read, before cleaning.
+        cleaned: the cleaned frame with the engineered features, still holding the label and
+                 the derived (leaky) columns. Shared by every caller: copy it before modifying.
+        split:   Split(X_train, X_test, y_train, y_test), chronological (see chronological_split).
+
+    Usage:
+        pipe = DataPipeline()
+        X_train, X_test, y_train, y_test = pipe.split
+        test_rows = pipe.test_rows()   # every cleaned column, for the test rows
+
+        DataPipeline(raw=small_df)     # skip the CSV, e.g. in tests or notebooks
+    """
+
+    def __init__(self, path: str = cfg.FILEPATH, *, raw: pd.DataFrame | None = None,
+                 features: list[str] | None = None, test_size: float = cfg.TEST_SIZE,
+                 strict: bool = False):
+        """
+        Args:
+            path: CSV to read, relative to the working directory. Ignored when `raw` is given.
+            raw: An already loaded raw DataFrame to use instead of reading `path`. It is not
+                modified (cleaning works on a copy).
+            features: Model input columns. Default: cfg.LIST_NUMERIC_FEATURES +
+                cfg.LIST_CATEGORICAL_FEATURES.
+            test_size: Fraction of the rows (the latest by timestamp) held out for testing.
+            strict: If True, the range and category checks raise instead of only warning.
+
+        Raises:
+            ValueError: if `features` contains a leaky column or test_size is not in (0, 1).
+                Checked here, so a bad setting fails before any data is loaded.
+        """
+        if not 0 < test_size < 1:
+            raise ValueError(f"test_size must be a fraction between 0 and 1, got {test_size}.")
+        self.path = path
+        self._raw = raw
+        self.features = list(features) if features is not None else (
+            cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES)
+        self.test_size = test_size
+        self.strict = strict
+        check_no_leakage(self.features)
+
+    def __repr__(self) -> str:
+        source = "raw=<DataFrame>" if self._raw is not None else f"path={self.path!r}"
+        return (f"DataPipeline({source}, features={self.features}, "
+                f"test_size={self.test_size}, strict={self.strict})")
+
+    @cached_property
+    def raw(self) -> pd.DataFrame:
+        """The raw data: the `raw` frame given to the constructor, or else the CSV at `path`."""
+        return self._raw if self._raw is not None else load_file(self.path)
+
+    @cached_property
+    def cleaned(self) -> pd.DataFrame:
+        """The cleaned data (see run_clean). Works on a copy, so `raw` stays as it was read."""
+        return run_clean(self.raw.copy(), strict=self.strict)
+
+    @cached_property
+    def split(self) -> Split:
+        """The chronological train/test split of the model features and the 0/1 label."""
+        features, labels = run_feature_label_split(self.cleaned)
+        X = features[self.features]
+        # 0/1 ints rather than bools: XGBoost expects integer class labels.
+        y = labels[cfg.LABEL_COLUMN].astype(int)
+        return Split(*chronological_split(X, y, features[cfg.TIMESTAMP_COLUMN], self.test_size))
+
+    def train_rows(self) -> pd.DataFrame:
+        """Every cleaned column (derived ones included) for the training rows, in split order."""
+        return self.cleaned.loc[self.split.X_train.index]
+
+    def test_rows(self) -> pd.DataFrame:
+        """Every cleaned column (derived ones included) for the test rows, in split order.
+
+        For reports that need columns the model does not see, e.g. anomaly_flag or the raw
+        temperature, next to its predictions on X_test.
+        """
+        return self.cleaned.loc[self.split.X_test.index]
+
+
+def load_train_test() -> Split:
+    """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test.
+
+    This is the single source of the train/test split: every train_*.py script calls it,
+    so all models see the same rows. It is a shortcut for DataPipeline().split; use a
+    DataPipeline directly if you also need the cleaned frame, so the CSV is read only once.
+
+    Returns:
+        Split(X_train, X_test, y_train, y_test), which unpacks like a 4-tuple.
+        X_train, X_test: DataFrames with cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES.
+        y_train, y_test: Series of 0/1 ints (1 = maintenance required).
+    """
+    return DataPipeline().split
+
 
 def load_file(path:str) -> pd.DataFrame:
     """Read the raw CSV at `path` into a DataFrame, without any cleaning.
@@ -49,15 +163,14 @@ def load_file(path:str) -> pd.DataFrame:
         raise  # re-raise the original error so the program terminates with its traceback
 
 
-def __dedupe(d:pd.DataFrame) -> pd.DataFrame:
+def _dedupe(d:pd.DataFrame) -> pd.DataFrame:
     """Remove duplicate rows. Currently a no-op: the EDA found no duplicates to remove.
     Kept as a placeholder so run_clean's steps stay in one place."""
     assert isinstance(d, pd.DataFrame)
     # No Action needed...
-    pass
     return d
 
-def __set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
+def _set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
     """Cast each column to the dtype given in cfg.MAP_DTYPES.
 
     "datetime" columns are parsed with cfg.MAP_DTYPE_TIMEFORMAT; every other dtype
@@ -73,7 +186,7 @@ def __set_dtypes(d:pd.DataFrame,) -> pd.DataFrame:
             d[col] = d[col].astype(dtype)
     return d
 
-def __split_by_col(d:pd.DataFrame, *col:str) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _split_by_col(d:pd.DataFrame, *col:str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Split `d` column-wise into (everything except `col`, only `col`).
 
     Args:
@@ -91,7 +204,7 @@ def __split_by_col(d:pd.DataFrame, *col:str) -> tuple[pd.DataFrame, pd.DataFrame
     assert not missing, f"Columns not found: {sorted(missing)}"
     return d.drop(columns=cols), d[cols]
 
-def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
+def _warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
     """Check each numeric column in cfg.MAP_RANGES against its expected (min, max).
 
     Prints a warning for every column whose min or max falls outside the range, and a
@@ -109,7 +222,6 @@ def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
         minmax:tuple[int,int]
         s = d[col]
         # check if the column is the correct dtype
-        from pandas.api.types import is_integer_dtype, is_float_dtype
         if is_integer_dtype(s) or is_float_dtype(s):
             # check range
             # if min is too small
@@ -128,12 +240,11 @@ def __warn_numcol_ranges(d:pd.DataFrame, strict=False) -> None:
                 warnings += 1
         else:
             print(f"Severe Warning: Column {col} unexpected dtype {s.dtype} (expected float, int.)")
-            if strict: raise TypeError
-    if strict and warnings: raise ValueError 
+            if strict: raise TypeError(f"Column {col} has dtype {s.dtype}, expected a numeric dtype.")
+    if strict and warnings: raise ValueError(f"{warnings} numeric range warning(s), see above.")
     if warnings: print("Number of warnings (numeric columns):", int(warnings))
-    return 
 
-def __warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
+def _warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
     """Check each categorical column in cfg.MAP_CATEGORIES has exactly the expected categories.
 
     Prints a warning if a column has categories that are not expected, or is missing some
@@ -159,17 +270,16 @@ def __warn_catcol_categories(d:pd.DataFrame, strict=False) -> None:
                 # Write the differences.
                 print(f"Warning: Column {col} contains unexpected categories {tuple(col_st.difference(exp_st))}")
                 warnings += 1
-            else: 
+            else:
                 print(f"Warning: Column {col} does not have categories {tuple(exp_st.difference(col_st))}")
                 warnings += 1
         else:
             print(f"Severe Warning: Column {col} unexpected dtype {s.dtype} (expected category)")
-            if strict: raise TypeError
-    if strict and warnings: raise ValueError 
+            if strict: raise TypeError(f"Column {col} has dtype {s.dtype}, expected category.")
+    if strict and warnings: raise ValueError(f"{warnings} category warning(s), see above.")
     if warnings: print("Number of warnings (categorical columns):", int(warnings))
-    return 
 
-def __add_vibration_magnitude(d:pd.DataFrame) -> pd.DataFrame:
+def _add_vibration_magnitude(d:pd.DataFrame) -> pd.DataFrame:
     """Add "vibration_magnitude" = |vibration|. Modifies `d` in place; raw "vibration" is kept.
 
     The EDA (section 9) found the negative readings are sign errors: their magnitudes and
@@ -182,7 +292,7 @@ def __add_vibration_magnitude(d:pd.DataFrame) -> pd.DataFrame:
     d["vibration_magnitude"] = d["vibration"].abs()
     return d
 
-def __add_threshold_flags(d:pd.DataFrame) -> pd.DataFrame:
+def _add_threshold_flags(d:pd.DataFrame) -> pd.DataFrame:
     """Add the engineered features from the EDA (section 11). Modifies `d` in place.
 
     - high_temperature_flag: temperature > cfg.HIGH_TEMPERATURE_THRESHOLD (90 C). Every
@@ -197,24 +307,26 @@ def __add_threshold_flags(d:pd.DataFrame) -> pd.DataFrame:
     Must run before any imputation, or temperature_missing would always be 0.
     """
     assert isinstance(d, pd.DataFrame)
-    assert "vibration_magnitude" in d.columns, "Run __add_vibration_magnitude first."
+    assert "vibration_magnitude" in d.columns, "Run _add_vibration_magnitude first."
     d["high_temperature_flag"] = (d["temperature"] > cfg.HIGH_TEMPERATURE_THRESHOLD).astype(int)
     d["high_vibration_flag"] = (d["vibration_magnitude"] > cfg.HIGH_VIBRATION_THRESHOLD).astype(int)
     d["temperature_missing"] = d["temperature"].isna().astype(int)
     return d
 
-def run_clean(d:pd.DataFrame) -> pd.DataFrame:
+def run_clean(d:pd.DataFrame, strict:bool=False) -> pd.DataFrame:
     """Clean the raw data and add the engineered features.
 
     Steps, in order: dedupe -> set dtypes -> add vibration_magnitude -> add threshold flags and
-    temperature_missing -> range and category checks (warnings only).
+    temperature_missing -> range and category checks (warnings only, unless `strict`).
 
     Missing temperatures are left as NaN: imputing here, before the train/test split, would
     leak test rows into the imputed value. Each model imputes inside its own pipeline.
     Outliers are kept, as the EDA recommends (they are the most informative readings).
 
     Args:
-        d: Raw DataFrame from load_file. It is modified in place as well as returned.
+        d: Raw DataFrame from load_file. It is modified in place as well as returned;
+            DataPipeline passes a copy so its `raw` frame stays untouched.
+        strict: If True, the range and category checks raise instead of only warning.
 
     Returns:
         The cleaned DataFrame, still containing the label and derived columns.
@@ -223,12 +335,12 @@ def run_clean(d:pd.DataFrame) -> pd.DataFrame:
     # for fellow developers: ctrl-click to access the function. Feel free to make any changes you want.
     assert isinstance(d, pd.DataFrame)
     print(" Performing Data Cleaning..." )
-    d = __dedupe(d)
-    d = __set_dtypes(d)
-    d = __add_vibration_magnitude(d)
-    d = __add_threshold_flags(d)
-    __warn_numcol_ranges(d)
-    __warn_catcol_categories(d)
+    d = _dedupe(d)
+    d = _set_dtypes(d)
+    d = _add_vibration_magnitude(d)
+    d = _add_threshold_flags(d)
+    _warn_numcol_ranges(d, strict)
+    _warn_catcol_categories(d, strict)
     print("Done")
     return d
 
@@ -239,7 +351,7 @@ def split_nonlabels_labels(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     run_feature_label_split to get model-safe features.
     """
     assert isinstance(d, pd.DataFrame)
-    return __split_by_col(d, cfg.LABEL_COLUMN)
+    return _split_by_col(d, cfg.LABEL_COLUMN)
 
 def split_features_derived(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Split `d` into (candidate features, all derived columns in cfg.LIST_DERIVED_COLUMNS).
@@ -248,14 +360,14 @@ def split_features_derived(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     label and the leaky columns.
     """
     assert isinstance(d, pd.DataFrame)
-    return __split_by_col(d, *cfg.LIST_DERIVED_COLUMNS)
+    return _split_by_col(d, *cfg.LIST_DERIVED_COLUMNS)
 
 def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (features, labels) from a cleaned DataFrame.
 
     features: every column except the derived ones (so no label and no leaky columns).
         It may still hold columns that are not model inputs, e.g. timestamps or IDs;
-        load_train_test picks the model columns from the feature lists in config.py.
+        DataPipeline.split picks the model columns from its feature list.
     labels: a one-column DataFrame holding cfg.LABEL_COLUMN.
     """
     f, _ = split_features_derived(d)
@@ -263,7 +375,7 @@ def run_feature_label_split(d:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     return f, l
 
 def check_no_leakage(features) -> None:
-    """Refuse to train if a derived (leaky) column was configured as an input feature.
+    """Refuse to train if a leaky column was configured as an input feature.
 
     Args:
         features: Iterable of column names the model will be trained on.
@@ -281,7 +393,7 @@ def chronological_split(X:pd.DataFrame, y:pd.Series, timestamps:pd.Series,
 
     This matches real use (train on the past, predict the future) and keeps future readings
     out of training (EDA section 8). The original row index is kept, so the test rows can
-    still be looked up in the cleaned frame with .loc[X_test.index].
+    still be looked up in the cleaned frame with .loc[X_test.index] (DataPipeline.test_rows).
 
     Returns:
         X_train, X_test, y_train, y_test, each in chronological order.
@@ -291,27 +403,3 @@ def chronological_split(X:pd.DataFrame, y:pd.Series, timestamps:pd.Series,
     X, y = X.loc[order], y.loc[order]
     cut = int(round(len(X) * (1 - test_size)))
     return X.iloc[:cut], X.iloc[cut:], y.iloc[:cut], y.iloc[cut:]
-
-def load_train_test() -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
-    """Clean the raw data, select the model features and return X_train, X_test, y_train, y_test.
-
-    This is the single source of the train/test split: every train_*.py script calls it,
-    so all models see the same rows. The split is chronological (see chronological_split);
-    the test fraction is cfg.TEST_SIZE. Missing temperatures are still NaN, for the model
-    pipelines to impute using the training rows only.
-
-    Returns:
-        X_train, X_test: DataFrames with cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES.
-        y_train, y_test: Series of 0/1 ints (1 = maintenance required).
-    """
-    d = load_file(cfg.FILEPATH)
-    d = run_clean(d)
-    features, labels = run_feature_label_split(d)
-    feature_cols = cfg.LIST_NUMERIC_FEATURES + cfg.LIST_CATEGORICAL_FEATURES
-    check_no_leakage(feature_cols)
-    X = features[feature_cols]
-    # 0/1 ints rather than bools: XGBoost expects integer class labels.
-    y = labels[cfg.LABEL_COLUMN].astype(int)
-    return chronological_split(X, y, features[cfg.TIMESTAMP_COLUMN])
-
-print("Done!")

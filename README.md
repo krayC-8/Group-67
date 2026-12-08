@@ -65,6 +65,13 @@ JupyterLab terminal (**File → New → Terminal**):
 python src/main.py
 ```
 
+To retrain every model and rebuild every report (per-model reports in `docs/<Model>/`
+and the comparison in `docs/Model_Comparison/`) in one go:
+
+```sh
+python run.py                 # add --skip-train to reuse the saved models, --dry-run to list the steps
+```
+
 ## Development
 
 **Run code in the container, not locally.** When VS Code or another editor asks for

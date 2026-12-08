@@ -28,7 +28,6 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from xgboost import XGBClassifier
 
-import config as cfg
 import data_pipeline
 import evaluate
 import report_plots as rp
@@ -51,7 +50,8 @@ def main() -> None:
     sns.set_theme(style="whitegrid")
     metrics: dict = {}
 
-    X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
+    pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
+    X_train, X_test, y_train, y_test = pipe.split
     config = tx.XGBConfig()
     spw = (y_train == 0).sum() / (y_train == 1).sum()
     cv = StratifiedKFold(n_splits=config.cv_folds, shuffle=True, random_state=config.random_state)
@@ -202,7 +202,7 @@ def main() -> None:
     }
 
     # ---------------------------------------------------------------- 4. error analysis
-    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH)).loc[X_test.index]
+    raw = pipe.test_rows()
     case = np.select(
         [
             (raw["high_temperature_flag"] == 1) | (raw["high_vibration_flag"] == 1),
@@ -236,8 +236,7 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     # Deliberately bypasses check_no_leakage to show what leaky columns would do.
-    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH))
-    leaky = full[config.numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
+    leaky = pipe.cleaned[config.numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
     for col in ["machine_status", "failure_type"]:
         leaky[col] = leaky[col].cat.codes
     leaky["anomaly_flag"] = leaky["anomaly_flag"].astype(int)
