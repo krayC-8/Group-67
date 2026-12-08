@@ -29,15 +29,17 @@ Usage (from the repository root):
     python src/train_xgboost.py                          # tuned model (default)
     python src/train_xgboost.py --no-tune                # single fit with the defaults
     python src/train_xgboost.py --threshold-metric f1
-    python src/train_xgboost.py --save-model saved_model/xgb.joblib
+    python src/train_xgboost.py --save-model saved_model/xgb_experiment.joblib
+    python src/train_xgboost.py --no-save                # do not overwrite the saved model
     python src/train_xgboost.py --help
+
+The fitted model is saved to saved_model/xgboost.joblib by default (see config.MODEL_FILES),
+so `python src/evaluate.py` can compare it with the other models without retraining.
 """
 
 import argparse
-import os
 from dataclasses import dataclass, field
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
@@ -90,7 +92,7 @@ class XGBConfig:
 
     # --- reporting / output ---
     importance_repeats: int = 5            # shuffles per feature for permutation importance
-    save_model_path: str | None = None     # joblib file; None = do not save
+    save_model_path: str | None = field(default_factory=lambda: u.model_path("XGBoost"))  # None = do not save
 
 
 def build_preprocessor(config: XGBConfig) -> ColumnTransformer:
@@ -186,9 +188,7 @@ def run_train(config: XGBConfig | None = None) -> BaseEstimator:
     report_feature_importance(model, X_test, y_test, config)
 
     if config.save_model_path:
-        os.makedirs(os.path.dirname(config.save_model_path) or ".", exist_ok=True)
-        joblib.dump(model, config.save_model_path)
-        print(f"\nModel saved to {config.save_model_path}")
+        u.save_model(model, config.save_model_path)
     return model
 
 
@@ -211,7 +211,9 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
     p.add_argument("--abs-vibration", action="store_true",
                    help="add |vibration| inside the pipeline (only useful if the input is not already cleaned)")
     p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
-    p.add_argument("--save-model", default=None, metavar="PATH", help="save the fitted model with joblib")
+    p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
+                   help=f"where to save the fitted model (default: {defaults.save_model_path})")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
     a = p.parse_args(argv)
 
     return XGBConfig(
@@ -223,7 +225,7 @@ def parse_args(argv: list[str] | None = None) -> XGBConfig:
         categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
         add_abs_vibration=a.abs_vibration,
         cv_folds=a.cv_folds,
-        save_model_path=a.save_model,
+        save_model_path=None if a.no_save else a.save_model,
     )
 
 

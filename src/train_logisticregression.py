@@ -23,7 +23,11 @@ Usage (from the repository root):
     python src/train_logisticregression.py                 # tuned model (default)
     python src/train_logisticregression.py --no-tune       # single fit with the defaults
     python src/train_logisticregression.py --n-knots 10 --threshold-metric f2
+    python src/train_logisticregression.py --no-save       # do not overwrite the saved model
     python src/train_logisticregression.py --help
+
+The fitted model is saved to saved_model/logistic_regression.joblib (see config.MODEL_FILES),
+so `python src/evaluate.py` can compare it with the other models without retraining.
 """
 
 import argparse
@@ -75,6 +79,9 @@ class LogRegConfig:
     cv_folds: int = 5
     n_jobs: int = -1
     random_state: int = cfg.RANDOM_STATE
+
+    # --- output ---
+    save_model_path: str | None = field(default_factory=lambda: u.model_path("Logistic regression"))  # None = do not save
 
 
 def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
@@ -142,6 +149,9 @@ def run_train(config: LogRegConfig | None = None) -> BaseEstimator:
     model = fit_model(config, X_train, y_train)
 
     evaluate.evaluate(model, X_test, y_test, name="Logistic regression")
+
+    if config.save_model_path:
+        u.save_model(model, config.save_model_path)
     return model
 
 
@@ -158,6 +168,9 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
                    help="metric used to tune the decision threshold; 'none' keeps 0.5")
     p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
     p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
+    p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
+                   help=f"where to save the fitted model (default: {defaults.save_model_path})")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
     a = p.parse_args(argv)
 
     return LogRegConfig(
@@ -168,6 +181,7 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
         threshold_metric=None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,
         categorical_features=list(cfg.LIST_CATEGORICAL_FEATURES) if a.use_machine_id else [],
         cv_folds=a.cv_folds,
+        save_model_path=None if a.no_save else a.save_model,
     )
 
 

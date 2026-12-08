@@ -77,3 +77,16 @@ LIST_NUMERIC_FEATURES: list = [
 LIST_CATEGORICAL_FEATURES: list = [
     "machine_id",
 ]
+
+# ---------------------------------------------------------------------------
+# Saved models and the model comparison report
+# ---------------------------------------------------------------------------
+# Every train_*.py script saves its fitted model here (joblib), so evaluate.py can
+# compare the models without retraining them. Paths are relative to the repository root.
+MODEL_DIR: str = "saved_model"
+MODEL_FILES: dict = {   # display name -> file inside MODEL_DIR
+    "Logistic regression": "logistic_regression.joblib",
+    "Random forest":       "random_forest.joblib",
+    "XGBoost":             "xgboost.joblib",
+}
+COMPARISON_DIR: str = "docs/Model_Comparison"   # tables and figures written by evaluate.py

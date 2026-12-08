@@ -2,7 +2,16 @@
 Training pipeline for predicting maintenance_required.
 
 Model: random forest.
+
+Usage (from the repository root):
+    python src/train_randomforest.py              # train, evaluate and save the model
+    python src/train_randomforest.py --no-save    # do not overwrite the saved model
+
+The fitted model is saved to saved_model/random_forest.joblib (see config.MODEL_FILES),
+so `python src/evaluate.py` can compare it with the other models without retraining.
 """
+
+import argparse
 
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -34,7 +43,8 @@ def build_randomforest_model() -> Pipeline:
     return Pipeline([("preprocess", preprocess), ("clf", clf)])
 
 
-def run_train() -> Pipeline:
+def run_train(save_model_path:str|None=u.model_path("Random forest")) -> Pipeline:
+    """Load the data, fit the model, print its test-set evaluation and save it (None = don't save)."""
     # impute=False: missing values are imputed inside the pipeline, after the split.
     X_train, X_test, y_train, y_test = data_pipeline.load_train_test(impute=False)
 
@@ -42,8 +52,14 @@ def run_train() -> Pipeline:
     model.fit(X_train, y_train)
 
     evaluate.evaluate(model, X_test, y_test, name="Random forest")
+
+    if save_model_path:
+        u.save_model(model, save_model_path)
     return model
 
 
 if __name__ == "__main__":
-    model = run_train()
+    p = argparse.ArgumentParser(description="Train the random forest maintenance model.")
+    p.add_argument("--no-save", action="store_true", help="do not save the fitted model")
+    args = p.parse_args()
+    model = run_train(save_model_path=None if args.no_save else u.model_path("Random forest"))

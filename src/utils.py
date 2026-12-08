@@ -4,6 +4,9 @@ Every model uses the same features, the same train/test split and the same evalu
 (see evaluate.py), so their results can be compared directly.
 """
 
+import os
+
+import joblib
 import pandas as pd
 from sklearn.base import BaseEstimator
 from sklearn.metrics import fbeta_score, make_scorer
@@ -113,3 +116,28 @@ def find_pipeline(model:BaseEstimator) -> Pipeline:
         if isinstance(inner, Pipeline):
             return inner
     raise TypeError("Could not locate the Pipeline inside the fitted model")
+
+
+def model_path(name:str) -> str:
+    """Path of the saved model file for a display name in cfg.MODEL_FILES (e.g. "XGBoost")."""
+    return os.path.join(cfg.MODEL_DIR, cfg.MODEL_FILES[name])
+
+
+def save_model(model:BaseEstimator, path:str) -> None:
+    """Save a fitted model (including any tuned-threshold wrapper) with joblib.
+
+    Load it back with load_model(). The file only loads with compatible versions of
+    scikit-learn / xgboost, so retrain after upgrading them.
+    """
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    # compress=3: the random forest is ~113 MB raw (over GitHub's 100 MB file limit),
+    # ~29 MB compressed, and still saves/loads in under a second.
+    joblib.dump(model, path, compress=3)
+    print(f"Model saved to {path}")
+
+
+def load_model(path:str) -> BaseEstimator:
+    """Load a model saved by save_model(). Raises FileNotFoundError if it was never trained."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"No saved model at {path}: run the matching train_*.py script first.")
+    return joblib.load(path)

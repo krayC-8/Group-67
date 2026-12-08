@@ -1,9 +1,26 @@
 """
-Shared evaluation helpers for the model scripts (train_*.py, xgboost_report.py).
-Everything here measures an already fitted model, normally on the held-out test set.
+Evaluation of the fitted models, normally on the held-out test set.
+
+1. Shared helpers for the model scripts (train_*.py, xgboost_report.py):
+   evaluate(), compute_scores(), scores_at(), report_permutation_importance().
+2. Model comparison (bottom of this file): loads the models the train_*.py scripts saved
+   in saved_model/, scores them all on the same test set and writes a comparison table,
+   confusion matrices, ROC / precision-recall curves and a metric chart. No retraining.
+
+Usage (from the repository root, after running the train_*.py scripts once):
+    python src/evaluate.py                                   # compare every saved model
+    python src/evaluate.py --models XGBoost "Random forest"  # only some of them
+    python src/evaluate.py --out-dir docs/my_comparison --show
+
 Training and tuning helpers live in utils.py.
 """
 
+import argparse
+import os
+from dataclasses import dataclass
+from datetime import datetime
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
@@ -11,7 +28,7 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import (
     classification_report, confusion_matrix, roc_auc_score, average_precision_score,
     precision_score, recall_score, f1_score, fbeta_score,
-    matthews_corrcoef, balanced_accuracy_score,
+    matthews_corrcoef, balanced_accuracy_score, precision_recall_curve, roc_curve,
 )
 
 import config as cfg
@@ -42,7 +59,26 @@ def evaluate(model, X:pd.DataFrame, y:pd.Series, name:str="model") -> dict:
     print(confusion_matrix(y, pred))
     print(classification_report(y, pred, digits=3))
 
-    scores = {
+    scores = compute_scores(y, pred, proba)
+    for metric, value in scores.items():
+        print(f"{metric:<18} {value:.3f}")
+
+    return {"model": name, **scores}
+
+
+def compute_scores(y:pd.Series, pred:np.ndarray, proba:np.ndarray) -> dict:
+    """Return the project's headline metrics for one model's test-set predictions.
+
+    Args:
+        y: True 0/1 labels.
+        pred: Hard 0/1 predictions at the model's decision threshold.
+        proba: Predicted probability of the positive (maintenance) class.
+
+    Returns:
+        pr_auc and roc_auc (threshold-free, from proba) and recall, precision, f1, f2, mcc,
+        balanced_accuracy (from pred), in that order.
+    """
+    return {
         # Threshold-free: how well the predicted probabilities rank maintenance cases.
         "pr_auc":            average_precision_score(y, proba),
         "roc_auc":           roc_auc_score(y, proba),
@@ -54,10 +90,6 @@ def evaluate(model, X:pd.DataFrame, y:pd.Series, name:str="model") -> dict:
         "mcc":               matthews_corrcoef(y, pred),
         "balanced_accuracy": balanced_accuracy_score(y, pred),
     }
-    for metric, value in scores.items():
-        print(f"{metric:<18} {value:.3f}")
-
-    return {"model": name, **scores}
 
 
 def scores_at(y:pd.Series, proba:np.ndarray, threshold:float) -> dict:
@@ -126,3 +158,307 @@ def report_permutation_importance(
     print(f"\nPermutation importance (drop in test {scoring}, per input column):")
     print(perm_df.round(4).to_string())
     return perm_df
+
+
+# =========================================================================================
+# Model comparison: python src/evaluate.py
+# =========================================================================================
+
+# Readable column names for the comparison table and charts (keys = compute_scores keys).
+METRIC_LABELS: dict = {
+    "pr_auc":            "PR AUC",
+    "roc_auc":           "ROC AUC",
+    "recall":            "Recall",
+    "precision":         "Precision",
+    "f1":                "F1",
+    "f2":                "F2",
+    "mcc":               "MCC",
+    "balanced_accuracy": "Balanced accuracy",
+}
+
+# One fixed colour and line style per model, in cfg.MODEL_FILES order, so a model looks the
+# same in every figure. Colours are the first three slots of a colour-blind-checked
+# categorical palette; the line styles are a second cue for readers who cannot tell them apart.
+MODEL_STYLES: list = [
+    {"color": "#257de0", "linestyle": "-"},    # blue,   solid
+    {"color": "#f47230", "linestyle": "--"},   # orange, dashed
+    {"color": "#00b894", "linestyle": ":"},    # aqua,   dotted
+]
+TEXT_COLOR = "#191919"
+MUTED_COLOR = "#666666"     # reference lines (chance, base rate), axes
+GRID_COLOR = "#e6e6e6"
+
+
+@dataclass
+class ModelResult:
+    """One saved model's predictions and scores on the test set."""
+    name: str
+    threshold: float        # decision threshold used for the hard predictions
+    proba: np.ndarray       # P(maintenance) per test row
+    pred: np.ndarray        # 0/1 prediction per test row at `threshold`
+    scores: dict            # compute_scores() output
+    saved_at: datetime      # when the model file was written (i.e. when it was trained)
+
+
+def decision_threshold(model:BaseEstimator) -> float:
+    """The probability cut-off model.predict uses: the tuned one if there is one, else 0.5."""
+    return float(getattr(model, "best_threshold_", 0.5))
+
+
+def load_saved_models(names:list[str]|None=None) -> dict:
+    """Load the models saved by the train_*.py scripts.
+
+    Args:
+        names: Display names from cfg.MODEL_FILES to load; None loads all of them.
+
+    Returns:
+        {name: fitted model} in cfg.MODEL_FILES order. Models that were never trained are
+        skipped with a message saying which script to run.
+    """
+    import utils as u   # imported here: utils is only needed for the comparison
+
+    models = {}
+    for name in names or list(cfg.MODEL_FILES):
+        try:
+            models[name] = u.load_model(u.model_path(name))
+        except FileNotFoundError as e:
+            print(f"Skipping {name}: {e}")
+    return models
+
+
+def score_models(models:dict, X:pd.DataFrame, y:pd.Series) -> list[ModelResult]:
+    """Predict with every model on the same data and score it with compute_scores()."""
+    import utils as u
+
+    results = []
+    for name, model in models.items():
+        proba = model.predict_proba(X)[:, 1]
+        pred = model.predict(X)
+        results.append(ModelResult(
+            name=name,
+            threshold=decision_threshold(model),
+            proba=proba,
+            pred=pred,
+            scores=compute_scores(y, pred, proba),
+            saved_at=datetime.fromtimestamp(os.path.getmtime(u.model_path(name))),
+        ))
+    return results
+
+
+def comparison_table(results:list[ModelResult]) -> pd.DataFrame:
+    """One row per model: its decision threshold and every metric in METRIC_LABELS."""
+    rows = {r.name: {"Threshold": r.threshold, **{METRIC_LABELS[k]: v for k, v in r.scores.items()}}
+            for r in results}
+    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("Model")
+
+
+def _style(name:str) -> dict:
+    """The fixed colour/line style of a model (by its position in cfg.MODEL_FILES)."""
+    return MODEL_STYLES[list(cfg.MODEL_FILES).index(name) % len(MODEL_STYLES)]
+
+
+def _tidy_axes(ax:plt.Axes) -> None:
+    """Recessive axes: light grid behind the data, no top/right frame."""
+    ax.grid(True, color=GRID_COLOR, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(MUTED_COLOR)
+    ax.tick_params(colors=MUTED_COLOR, labelcolor=TEXT_COLOR)
+
+
+def plot_confusion_matrices(results:list[ModelResult], y:pd.Series) -> plt.Figure:
+    """Side-by-side confusion matrices: counts plus the share of each actual class."""
+    fig, axes = plt.subplots(1, len(results), figsize=(4.2 * len(results), 4.2), squeeze=False)
+    labels = ["No maintenance", "Maintenance"]
+    for ax, r in zip(axes[0], results):
+        cm = confusion_matrix(y, r.pred)
+        row_share = cm / cm.sum(axis=1, keepdims=True)      # colour = share of the actual class
+        ax.imshow(row_share, cmap="Blues", vmin=0, vmax=1)
+        for i in range(2):
+            for j in range(2):
+                ink = "white" if row_share[i, j] > 0.6 else TEXT_COLOR
+                ax.text(j, i, f"{cm[i, j]:,}\n({row_share[i, j]:.1%})",
+                        ha="center", va="center", color=ink, fontsize=11)
+        ax.set_xticks([0, 1], labels)
+        ax.set_yticks([0, 1], labels, rotation=90, va="center")
+        ax.set_xlabel("Predicted")
+        ax.set_ylabel("Actual")
+        ax.set_title(f"{r.name}\n(threshold {r.threshold:.2f})", color=TEXT_COLOR)
+    fig.suptitle("Confusion matrices on the test set (% = share of the actual class)", color=TEXT_COLOR)
+    return fig
+
+
+def plot_roc_curves(results:list[ModelResult], y:pd.Series) -> plt.Figure:
+    """ROC curves of all models on one plot, with each model's operating point marked."""
+    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    ax.plot([0, 1], [0, 1], color=MUTED_COLOR, linewidth=1, linestyle="--", label="Chance (AUC 0.5)")
+    for r in results:
+        style = _style(r.name)
+        fpr, tpr, _ = roc_curve(y, r.proba)
+        ax.plot(fpr, tpr, linewidth=2, **style, label=f"{r.name} (AUC {r.scores['roc_auc']:.3f})")
+        cm = confusion_matrix(y, r.pred)
+        ax.plot(cm[0, 1] / cm[0].sum(), cm[1, 1] / cm[1].sum(), "o", markersize=9,
+                color=style["color"], markeredgecolor="white", markeredgewidth=2,
+                zorder=3, clip_on=False)   # visible even on the axis edge
+    _tidy_axes(ax)
+    ax.set(xlim=(0, 1), ylim=(0, 1.01), xlabel="False positive rate", ylabel="True positive rate (recall)")
+    ax.set_title("ROC curves (dots = chosen decision threshold)", color=TEXT_COLOR)
+    ax.legend(loc="lower right", frameon=False)
+    return fig
+
+
+def plot_pr_curves(results:list[ModelResult], y:pd.Series) -> plt.Figure:
+    """Precision-recall curves of all models, with the base rate and operating points."""
+    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    base_rate = float(np.mean(y))
+    ax.axhline(base_rate, color=MUTED_COLOR, linewidth=1, linestyle="--",
+               label=f"Base rate ({base_rate:.1%} need maintenance)")
+    for r in results:
+        style = _style(r.name)
+        precision, recall, _ = precision_recall_curve(y, r.proba)
+        ax.plot(recall, precision, linewidth=2, **style, label=f"{r.name} (PR AUC {r.scores['pr_auc']:.3f})")
+        ax.plot(r.scores["recall"], r.scores["precision"], "o", markersize=9,
+                color=style["color"], markeredgecolor="white", markeredgewidth=2,
+                zorder=3, clip_on=False)   # visible even on the axis edge
+    _tidy_axes(ax)
+    ax.set(xlim=(0, 1), ylim=(0, 1.02), xlabel="Recall", ylabel="Precision")
+    ax.set_title("Precision-recall curves (dots = chosen decision threshold)", color=TEXT_COLOR)
+    ax.legend(loc="upper right", frameon=False)
+    return fig
+
+
+def plot_metric_bars(table:pd.DataFrame) -> plt.Figure:
+    """Grouped bars: every metric, one bar per model. Exact values are in the table."""
+    metrics = list(METRIC_LABELS.values())
+    fig, ax = plt.subplots(figsize=(11, 4.8))
+    x = np.arange(len(metrics))
+    width = 0.8 / len(table)
+    for i, (name, row) in enumerate(table.iterrows()):
+        ax.bar(x + (i - (len(table) - 1) / 2) * width, row[metrics], width,
+               color=_style(name)["color"], edgecolor="white", linewidth=2, label=name)
+    _tidy_axes(ax)
+    ax.grid(False, axis="x")
+    ax.set_xticks(x, metrics)
+    ax.set_ylim(0, 1.05)
+    ax.set_ylabel("Score (higher is better)")
+    ax.set_title("Test-set metrics by model", color=TEXT_COLOR)
+    ax.legend(ncol=len(table), loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False)
+    return fig
+
+
+def _markdown_table(table:pd.DataFrame) -> str:
+    """Markdown version of the comparison table with the best value of each metric in bold."""
+    cols = list(table.columns)
+    lines = ["| Model | " + " | ".join(cols) + " |", "|---|" + "---:|" * len(cols)]
+    for name, row in table.iterrows():
+        cells = []
+        for c in cols:
+            text = f"{row[c]:.3f}"
+            if c != "Threshold" and row[c] == table[c].max():
+                text = f"**{text}**"
+            cells.append(text)
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def write_report(results:list[ModelResult], table:pd.DataFrame, figures:dict, out_dir:str,
+                 n_test:int) -> None:
+    """Save the figures as PNG, the table as CSV, and a Markdown summary linking them.
+
+    Every run overwrites the same fixed file names, so rerunning never creates duplicates.
+    PNGs in the figures folder that this run did not produce (e.g. from a figure that was
+    renamed or removed since) are deleted, so the folder always matches the latest run.
+    Keep other images out of that folder.
+    """
+    fig_dir = os.path.join(out_dir, "figures")
+    os.makedirs(fig_dir, exist_ok=True)
+    current = {f"{file_name}.png" for file_name in figures}
+    for old in os.listdir(fig_dir):
+        if old.lower().endswith(".png") and old not in current:
+            os.remove(os.path.join(fig_dir, old))
+            print(f"  removed out-of-date figure {old}")
+    for file_name, fig in figures.items():
+        fig.tight_layout()
+        fig.savefig(os.path.join(fig_dir, f"{file_name}.png"), dpi=120)
+    table.round(4).to_csv(os.path.join(out_dir, "model_comparison.csv"))
+
+    trained = "\n".join(f"- {r.name}: `{cfg.MODEL_DIR}/{cfg.MODEL_FILES[r.name]}`, "
+                        f"saved {r.saved_at:%Y-%m-%d %H:%M}" for r in results)
+    images = "\n\n".join(f"![{name}](figures/{name}.png)" for name in figures)
+    md = f"""# Model comparison
+
+Generated by `python src/evaluate.py` from the saved models (no retraining).
+All models are scored on the same held-out test set ({n_test:,} rows). Best value per
+metric in **bold**. Threshold = the decision threshold each model uses (tuned on
+cross-validation over the training set; 0.5 if not tuned).
+
+{_markdown_table(table)}
+
+Models evaluated:
+{trained}
+
+{images}
+"""
+    with open(os.path.join(out_dir, "model_comparison.md"), "w", encoding="utf-8") as f:
+        f.write(md)
+    # Absolute paths, so they can be Ctrl+clicked in the VS Code terminal.
+    print("\nReport written (Ctrl+click to open; in a .md file press Ctrl+Shift+V for the preview):")
+    print(f"  {os.path.abspath(os.path.join(out_dir, 'model_comparison.md'))}")
+    for file_name in figures:
+        print(f"  {os.path.abspath(os.path.join(fig_dir, file_name + '.png'))}")
+
+
+def run_comparison(names:list[str]|None=None, out_dir:str=cfg.COMPARISON_DIR, show:bool=False) -> pd.DataFrame:
+    """Load the saved models, score them on the test set, and write the comparison report.
+
+    Args:
+        names: Models to compare (display names from cfg.MODEL_FILES); None = all saved ones.
+        out_dir: Folder for the Markdown report, CSV table and figures.
+        show: Also open the figures in windows.
+
+    Returns:
+        The comparison table (one row per model).
+    """
+    import data_pipeline   # imported here: only the comparison needs the data
+
+    models = load_saved_models(names)
+    if not models:
+        raise SystemExit("No saved models found. Run the train_*.py scripts first.")
+
+    # Same split as training (fixed seed). impute=False: every model imputes inside its pipeline.
+    _, X_test, _, y_test = data_pipeline.load_train_test(impute=False)
+    results = score_models(models, X_test, y_test)
+    table = comparison_table(results)
+
+    print("\n=== Model comparison: test set ===")
+    print(table.round(3).to_string())
+
+    if not show:
+        plt.switch_backend("Agg")  # write files only, no windows
+    figures = {
+        "01_metric_comparison":  plot_metric_bars(table),
+        "02_confusion_matrices": plot_confusion_matrices(results, y_test),
+        "03_roc_curves":         plot_roc_curves(results, y_test),
+        "04_pr_curves":          plot_pr_curves(results, y_test),
+    }
+    write_report(results, table, figures, out_dir, n_test=len(y_test))
+    if show:
+        plt.show()
+    plt.close("all")
+    return table
+
+
+def parse_args(argv:list[str]|None=None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Compare the saved models on the test set.")
+    p.add_argument("--models", nargs="+", choices=list(cfg.MODEL_FILES), default=None,
+                   help="models to compare (default: every saved model)")
+    p.add_argument("--out-dir", default=cfg.COMPARISON_DIR, help="where to write the report")
+    p.add_argument("--show", action="store_true", help="also open the figures in windows")
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    run_comparison(args.models, args.out_dir, args.show)
