@@ -1,0 +1,4 @@
+# Extra packages for running eda.ipynb outside the Jupyter container.
+-r requirements.txt
+ipykernel==7.4.0
+nbconvert==7.17.2

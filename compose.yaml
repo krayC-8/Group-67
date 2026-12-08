@@ -1,4 +1,6 @@
 services:
+  # Development: JupyterLab (and Claude Code) with the whole repo mounted.
+  #   docker compose up -d --build
   jupyter:
     build:
       context: .
@@ -12,7 +14,9 @@ services:
       # Persists Claude Code settings and login across container restarts.
       - claude-config:/home/jovyan/.claude-config
     environment:
-      JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:?Set JUPYTER_PASSWORD in .env}
+      # Checked when the container starts (below), not here, so the pipeline service can
+      # run without a .env file.
+      JUPYTER_PASSWORD: ${JUPYTER_PASSWORD:-}
       CLAUDE_CONFIG_DIR: /home/jovyan/.claude-config
       # Names this developer's prompt log (prompts/<name>.jsonl); git has no user here.
       PROMPT_LOG_DEVELOPER: ${PROMPT_LOG_DEVELOPER:-}
@@ -21,11 +25,26 @@ services:
       - bash
       - -c
       - |
+        if [ -z "$$JUPYTER_PASSWORD" ]; then echo "Set JUPYTER_PASSWORD in .env" >&2; exit 1; fi
         HASH=$$(python -c "import os; from jupyter_server.auth import passwd; print(passwd(os.environ['JUPYTER_PASSWORD']))")
         exec start-notebook.py \
           --ServerApp.root_dir=/home/jovyan/work \
           --IdentityProvider.token='' \
           --PasswordIdentityProvider.hashed_password="$$HASH"
+
+  # Deployment: runs the pipeline once and exits (train -> reports -> comparison).
+  #   docker compose run --rm --build pipeline
+  #   docker compose run --rm pipeline --skip-train
+  # Code and data are baked into the image (Dockerfile); only the outputs are mounted.
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: group67-pipeline
+    profiles: ["pipeline"]   # not started by a plain `docker compose up`
+    volumes:
+      - ./saved_model:/app/saved_model
+      - ./docs:/app/docs
 
 volumes:
   claude-config:

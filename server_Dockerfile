@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl git ripgre
 USER ${NB_UID}
 
 # Server Python dependencies, installed at build time instead of on every start.
-COPY server_requirements.txt /tmp/server_requirements.txt
+COPY requirements.txt server_requirements.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/server_requirements.txt
 
 # Claude Code (native installer). The config dir is created here so the named

@@ -18,85 +18,85 @@
       "max_depth": 2,
       "learning_rate": 0.1,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6107960590968585,
-      "cv_std": 0.006624756909718803
+      "cv_pr_auc": 0.611365103651521,
+      "cv_std": 0.0087476592990962
+    },
+    {
+      "max_depth": 3,
+      "learning_rate": 0.1,
+      "n_estimators": 200,
+      "cv_pr_auc": 0.6110557347911092,
+      "cv_std": 0.009019857899220786
     },
     {
       "max_depth": 3,
       "learning_rate": 0.05,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6104650195669425,
-      "cv_std": 0.006860687432922741
+      "cv_pr_auc": 0.6110306224110332,
+      "cv_std": 0.00867455366271335
     },
     {
       "max_depth": 2,
       "learning_rate": 0.05,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6103841150541839,
-      "cv_std": 0.006308311713797238
-    },
-    {
-      "max_depth": 3,
-      "learning_rate": 0.1,
-      "n_estimators": 200,
-      "cv_pr_auc": 0.6103550532764439,
-      "cv_std": 0.007323646720297155
+      "cv_pr_auc": 0.6109589447852352,
+      "cv_std": 0.009302091170304574
     },
     {
       "max_depth": 2,
       "learning_rate": 0.1,
       "n_estimators": 200,
-      "cv_pr_auc": 0.6101461304100421,
-      "cv_std": 0.006509951457828977
-    },
-    {
-      "max_depth": 3,
-      "learning_rate": 0.1,
-      "n_estimators": 400,
-      "cv_pr_auc": 0.6095679503359951,
-      "cv_std": 0.006916896695795449
+      "cv_pr_auc": 0.6107884451398713,
+      "cv_std": 0.009380295139789552
     },
     {
       "max_depth": 3,
       "learning_rate": 0.05,
       "n_estimators": 200,
-      "cv_pr_auc": 0.6084564879333413,
-      "cv_std": 0.0064923178021738335
+      "cv_pr_auc": 0.6097231897295791,
+      "cv_std": 0.00906504918033912
+    },
+    {
+      "max_depth": 3,
+      "learning_rate": 0.1,
+      "n_estimators": 400,
+      "cv_pr_auc": 0.6092061363040171,
+      "cv_std": 0.008867802873709887
     },
     {
       "max_depth": 1,
       "learning_rate": 0.1,
       "n_estimators": 400,
-      "cv_pr_auc": 0.6052908347531363,
-      "cv_std": 0.00596423405889609
+      "cv_pr_auc": 0.6069509705450848,
+      "cv_std": 0.009546105813880863
     },
     {
       "max_depth": 2,
       "learning_rate": 0.05,
       "n_estimators": 200,
-      "cv_pr_auc": 0.6040461811505096,
-      "cv_std": 0.007744005699509434
+      "cv_pr_auc": 0.600779989019754,
+      "cv_std": 0.011047622585692876
     },
     {
       "max_depth": 1,
       "learning_rate": 0.05,
       "n_estimators": 400,
-      "cv_pr_auc": 0.5999265380816545,
-      "cv_std": 0.008505403457078202
+      "cv_pr_auc": 0.5978771290055312,
+      "cv_std": 0.010894963317338456
     },
     {
       "max_depth": 1,
       "learning_rate": 0.1,
       "n_estimators": 200,
-      "cv_pr_auc": 0.5998351907178815,
-      "cv_std": 0.00850352520130352
+      "cv_pr_auc": 0.5974321472082808,
+      "cv_std": 0.010858680538593245
     },
     {
       "max_depth": 1,
       "learning_rate": 0.05,
       "n_estimators": 200,
-      "cv_pr_auc": 0.560998101037687,
-      "cv_std": 0.007192838841288252
+      "cv_pr_auc": 0.5646456514538455,
+      "cv_std": 0.012642867600109435
     }
   ],
   "best_params": {
@@ -104,27 +104,27 @@
     "max_depth": 2,
     "n_estimators": 400
   },
-  "best_cv_pr_auc": 0.6107960590968585,
-  "depth6_cv_pr_auc": 0.6105501690002615,
+  "best_cv_pr_auc": 0.611365103651521,
+  "depth6_cv_pr_auc": 0.610113647440416,
   "test": {
     "pr_auc": 0.6182547521765558,
     "roc_auc": 0.7267732212433806,
-    "recall": 0.40517457925144434,
+    "recall": 0.4049233860838985,
     "precision": 1.0,
-    "f1": 0.5766893099749731,
-    "f2": 0.4598848149626504,
-    "mcc": 0.5941325655671378,
-    "balanced_accuracy": 0.7025872896257221,
-    "accuracy": 0.8816
+    "f1": 0.5764348292508493,
+    "f2": 0.4596259124087591,
+    "mcc": 0.5939322163147661,
+    "balanced_accuracy": 0.7024616930419493,
+    "accuracy": 0.88155
   },
-  "threshold_cv_mcc": 0.5953337473689204,
+  "threshold_cv_mcc": 0.596391585226917,
   "at_tuned_threshold": {
-    "threshold": 0.6030540466308594,
+    "threshold": 0.6275164484977722,
     "precision": 1.0,
-    "recall": 0.40517457925144434,
-    "f1": 0.5766893099749731,
-    "mcc": 0.5941325655671378,
-    "flagged": 1613
+    "recall": 0.4049233860838985,
+    "f1": 0.5764348292508493,
+    "mcc": 0.5939322163147661,
+    "flagged": 1612
   },
   "at_default_threshold": {
     "threshold": 0.5,
@@ -140,8 +140,8 @@
       0
     ],
     [
-      2368,
-      1613
+      2369,
+      1612
     ]
   ],
   "gain_importance": {
@@ -197,8 +197,8 @@
     {
       "case": "No sensor signal",
       "maintenance_cases": 2170,
-      "caught": 1,
-      "recall": 0.0004608294930875576
+      "caught": 0,
+      "recall": 0.0
     }
   ],
   "false_positives": 0,

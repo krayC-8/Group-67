@@ -1,9 +1,9 @@
 """
 Generate the figures and numbers behind docs/RandomForest/RandomForest_Presentation.md.
 
-The model is trained exactly as in train_randomforest.py (same split, same settings, decision
-threshold tuned by cross-validated MCC). One check is added for the report only, without
-changing the saved model: a cross-validated sweep of min_samples_leaf with and without machine_id.
+The model is trained exactly as in train_randomforest.py (same split, same grid, same folds,
+decision threshold tuned by cross-validated MCC). The grid search is repeated here only to plot
+the cross-validated score of every setting in train_randomforest.PARAM_GRID.
 
 Outputs:
     docs/RandomForest/randomforest_figures/*.png    figures
@@ -21,9 +21,8 @@ import seaborn as sns
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
 
 import config as cfg
 import data_pipeline
@@ -36,7 +35,6 @@ from evaluate import scores_at
 OUT_DIR = "docs/RandomForest"
 FIG_DIR = os.path.join(OUT_DIR, "randomforest_figures")
 NAME = "Random forest"
-CV_FOLDS = 5
 SCORING = "average_precision"  # = PR AUC, the same tuning metric as the other two models
 
 
@@ -57,17 +55,15 @@ def main() -> None:
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
     X_train, X_test, y_train, y_test = pipe.split
     features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
-    cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=cfg.RANDOM_STATE)
+    cv = u.make_cv()   # the same time-ordered folds as train_randomforest.py
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
 
-    # ---------------------------------------------------------------- 1. settings check
-    # train_randomforest.py uses fixed settings (machine_id excluded; leaf size read from the model).
-    # This sweep checks them by CV PR-AUC on the training set; it does not change the model.
-    print("Settings check (min_samples_leaf x machine_id) ...")
+    # ---------------------------------------------------------------- 1. hyperparameter grid
+    # The grid train_randomforest.py searches (min_samples_leaf x machine_id), scored by CV
+    # PR-AUC on the training set. Same folds, so the best setting here is the one it picks.
+    print("Grid search (min_samples_leaf x machine_id) ...")
     search = GridSearchCV(
-        trf.build_randomforest_model(),
-        {"clf__min_samples_leaf": [1, 5, 20, 50],
-         "preprocess__cat": ["drop", OneHotEncoder(handle_unknown="ignore")]},   # machine_id off / on
+        trf.build_randomforest_model(), trf.PARAM_GRID,
         scoring=SCORING, cv=cv, n_jobs=1,   # the forest itself already uses every core
     ).fit(X_train, y_train)
     grid = pd.DataFrame(search.cv_results_)
@@ -77,23 +73,22 @@ def main() -> None:
         "cv_pr_auc": grid["mean_test_score"],
         "cv_std": grid["std_test_score"],
     }).sort_values("cv_pr_auc", ascending=False)
-    used_leaf = trf.build_randomforest_model().named_steps["clf"].min_samples_leaf
-    used = grid[(grid.min_samples_leaf == used_leaf) & (grid.machine_id == "excluded")].iloc[0]
+    used = grid.iloc[0]   # the setting the grid search chooses
     metrics["grid"] = grid.to_dict(orient="records")
     metrics["used_setting_cv_pr_auc"] = float(used.cv_pr_auc)
-    metrics["best_setting"] = grid.iloc[0].to_dict()
+    metrics["best_setting"] = used.to_dict()
 
     fig, ax = plt.subplots(figsize=(10, 5))
     sns.barplot(data=grid.assign(setting="machine_id " + grid.machine_id),
                 x="min_samples_leaf", y="cv_pr_auc", hue="setting", ax=ax)
     ax.axhline(used.cv_pr_auc, color="red", linestyle="--",
-               label=f"Setting used (leaf={used_leaf}, machine_id excluded) ({used.cv_pr_auc:.3f})")
+               label=f"Chosen (leaf={used.min_samples_leaf}, machine_id {used.machine_id}) ({used.cv_pr_auc:.3f})")
     ax.set_ylim(grid.cv_pr_auc.min() - 0.02, grid.cv_pr_auc.max() + 0.01)
-    ax.set_title("Cross-validated PR-AUC by Forest Setting (training set, 5 folds)")
+    ax.set_title(f"Cross-validated PR-AUC by Forest Setting (training set, {cv.n_splits} time-ordered folds)")
     ax.set_xlabel("min_samples_leaf")
     ax.set_ylabel("CV PR-AUC")
     ax.legend(fontsize=8, loc="lower right")
-    rp.save(fig, FIG_DIR, "01_settings_check_cv_pr_auc")
+    rp.save(fig, FIG_DIR, "01_hyperparameter_grid_cv_pr_auc")
 
     # ---------------------------------------------------------------- 2. final model (as trained)
     print("Final model (as in train_randomforest.py: threshold tuned by CV MCC) ...")

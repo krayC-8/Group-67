@@ -1,0 +1,10 @@
+# Build context of the pipeline image (Dockerfile). server_Dockerfile uses
+# server_Dockerfile.dockerignore instead. Only what the pipeline needs is sent.
+*
+!requirements.txt
+!run.py
+!run.sh
+!src/
+!data/
+!saved_model/
+**/__pycache__

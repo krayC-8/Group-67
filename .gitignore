@@ -1,5 +1,7 @@
-src/__pycache__/
+__pycache__/
 .venv/
 .env
 .ipynb_checkpoints
 .claude/settings.local.json
+# Submission zip built by `git archive` (see README section 3.4)
+*.zip

@@ -138,7 +138,6 @@ def fit_model(config: LogRegConfig, X_train: pd.DataFrame, y_train: pd.Series) -
         threshold_metric=config.threshold_metric,
         cv_folds=config.cv_folds,
         n_jobs=config.n_jobs,
-        random_state=config.random_state,
     )
 
 

@@ -13,8 +13,20 @@ JSON/TOML file. Import it as:
 # ---------------------------------------------------------------------------
 # Reproducibility and train/test split
 # ---------------------------------------------------------------------------
-RANDOM_STATE: int = 67          # seeds the models and CV folds (the train/test split is chronological)
+RANDOM_STATE: int = 67          # seeds the models and the bootstrap (the split and CV folds are chronological)
 TEST_SIZE: float = 0.2          # fraction of rows held out for the test set: the latest 20% by timestamp
+
+# ---------------------------------------------------------------------------
+# Evaluation
+# ---------------------------------------------------------------------------
+# Resamples of the test set for the bootstrap confidence intervals in evaluate.py.
+BOOTSTRAP_SAMPLES: int = 1000
+
+# Business cost of each error, for `--threshold-metric cost` and the cost column in the
+# model comparison. Only the ratio matters. ASSUMPTION, to be confirmed with the plant: a
+# missed failure (breakdown, unplanned downtime) costs 10x an unneeded inspection.
+COST_MISSED_FAILURE: float = 10.0   # false negative
+COST_FALSE_ALARM: float = 1.0       # false positive: one unneeded inspection
 
 # ---------------------------------------------------------------------------
 # Raw data

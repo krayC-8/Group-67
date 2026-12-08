@@ -67,7 +67,7 @@ The forest uses **fixed settings** (no grid search). Section 3 checks them with 
 
 **Purpose:** Check `min_samples_leaf` and the use of `machine_id` against cross-validated PR-AUC.
 
-![Settings check](randomforest_figures/01_settings_check_cv_pr_auc.png)
+![Hyperparameter grid](randomforest_figures/01_hyperparameter_grid_cv_pr_auc.png)
 
 | min_samples_leaf | machine_id | CV PR-AUC |
 |---|---|---|
