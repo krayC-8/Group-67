@@ -32,6 +32,7 @@ so `python src/evaluate.py` can compare it with the other models without retrain
 """
 
 import argparse
+import copy
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -50,7 +51,11 @@ import utils as u
 
 @dataclass
 class LogRegConfig:
-    """All settings for the logistic regression pipeline, in one place."""
+    """All settings for the logistic regression pipeline, in one place.
+
+    The defaults come from the LOGREG_ settings in config.py (documented there); edit them
+    there. Pass values here only to change a single run (the command-line options do this).
+    """
 
     # --- features ---
     numeric_features: list[str] = field(default_factory=lambda: list(cfg.LIST_NUMERIC_FEATURES))
@@ -58,28 +63,25 @@ class LogRegConfig:
     categorical_features: list[str] = field(default_factory=list)
 
     # --- preprocessing ---
-    impute_strategy: str = "median"     # SimpleImputer strategy for missing numeric values
-    # Off: data_pipeline already supplies temperature_missing, so this would duplicate it.
-    add_missing_indicator: bool = False
-    use_splines: bool = True            # False = plain scaled features (the original model)
-    spline_n_knots: int = 20            # more knots = more flexible curve per feature
-    spline_degree: int = 3
+    impute_strategy: str = cfg.LOGREG_IMPUTE_STRATEGY
+    add_missing_indicator: bool = cfg.LOGREG_ADD_MISSING_INDICATOR
+    use_splines: bool = cfg.LOGREG_USE_SPLINES
+    spline_n_knots: int = cfg.LOGREG_SPLINE_N_KNOTS
+    spline_degree: int = cfg.LOGREG_SPLINE_DEGREE
+    spline_extrapolation: str = cfg.LOGREG_SPLINE_EXTRAPOLATION
 
     # --- classifier ---
-    C: float = 1.0                      # inverse regularisation strength
-    class_weight: str | None = "balanced"  # only ~20% of rows need maintenance
-    max_iter: int = 2000
+    C: float = cfg.LOGREG_C
+    class_weight: str | None = cfg.LOGREG_CLASS_WEIGHT
+    max_iter: int = cfg.LOGREG_MAX_ITER
 
     # --- tuning (cross-validation on the training set only) ---
-    tune: bool = True
-    param_grid: dict = field(default_factory=lambda: {
-        "clf__C": [0.1, 1.0, 10.0],
-        "preprocess__num__splines__n_knots": [10, 20],
-    })
-    tune_scoring: str = "average_precision"  # = PR AUC: ranking quality on the rare class
-    threshold_metric: str | None = "mcc"    # key of utils.THRESHOLD_SCORERS; None keeps the 0.5 cut-off
-    cv_folds: int = 5
-    n_jobs: int = -1
+    tune: bool = cfg.LOGREG_TUNE
+    param_grid: dict = field(default_factory=lambda: copy.deepcopy(cfg.LOGREG_PARAM_GRID))
+    tune_scoring: str = cfg.LOGREG_TUNE_SCORING
+    threshold_metric: str | None = cfg.LOGREG_THRESHOLD_METRIC
+    cv_folds: int = cfg.LOGREG_CV_FOLDS
+    n_jobs: int = cfg.LOGREG_N_JOBS
     random_state: int = cfg.RANDOM_STATE
 
     # --- output ---
@@ -92,12 +94,10 @@ def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
         ("impute", SimpleImputer(strategy=config.impute_strategy, add_indicator=config.add_missing_indicator)),
     ]
     if config.use_splines:
-        # extrapolation="constant": values outside the training range get the edge value,
-        # instead of the curve shooting off to +/- infinity.
         numeric_steps.append(("splines", SplineTransformer(
             n_knots=config.spline_n_knots,
             degree=config.spline_degree,
-            extrapolation="constant",
+            extrapolation=config.spline_extrapolation,
         )))
     else:
         numeric_steps.append(("scale", StandardScaler()))
@@ -166,7 +166,7 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
     p.add_argument("--C", type=float, default=defaults.C, help="inverse regularisation strength")
     p.add_argument("--threshold-metric", default=defaults.threshold_metric,
                    choices=[*u.THRESHOLD_SCORERS, "none"],
-                   help="metric used to tune the decision threshold; 'none' keeps 0.5")
+                   help=f"metric used to tune the decision threshold; 'none' keeps {cfg.DEFAULT_THRESHOLD}")
     p.add_argument("--use-machine-id", action="store_true", help="one-hot encode machine_id as a feature")
     p.add_argument("--cv-folds", type=int, default=defaults.cv_folds)
     p.add_argument("--save-model", default=defaults.save_model_path, metavar="PATH",
@@ -175,8 +175,8 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
     a = p.parse_args(argv)
 
     return LogRegConfig(
-        tune=not a.no_tune,
-        use_splines=not a.no_splines,
+        tune=defaults.tune and not a.no_tune,
+        use_splines=defaults.use_splines and not a.no_splines,
         spline_n_knots=a.n_knots,
         C=a.C,
         threshold_metric=None if str(a.threshold_metric).lower() == "none" else a.threshold_metric,

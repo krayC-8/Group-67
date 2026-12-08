@@ -28,6 +28,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, cross_val_score
 from xgboost import XGBClassifier
 
+import config as cfg
 import data_pipeline
 import evaluate
 import report_plots as rp
@@ -35,8 +36,7 @@ import train_xgboost as tx
 import utils as u
 from evaluate import scores_at
 
-OUT_DIR = "docs/XGBoost"
-FIG_DIR = os.path.join(OUT_DIR, "xgboost_figures")
+FIG_DIR = cfg.XGB_FIGURE_DIR
 
 
 def save(fig: plt.Figure, name: str) -> None:
@@ -76,9 +76,9 @@ def main() -> None:
     grid.columns = ["max_depth", "learning_rate", "n_estimators", "cv_pr_auc", "cv_std"]
     grid = grid.sort_values("cv_pr_auc", ascending=False)
 
-    # Reference: the previous deep-tree default
+    # Reference: the previous deep-tree default (cfg.XGB_REPORT_REFERENCE_DEPTH)
     deep_cv = cross_val_score(
-        tx.build_xgboost_model(replace(config, max_depth=6), spw), X_train, y_train,
+        tx.build_xgboost_model(replace(config, max_depth=cfg.XGB_REPORT_REFERENCE_DEPTH), spw), X_train, y_train,
         scoring=config.tune_scoring, cv=cv, n_jobs=config.n_jobs,
     )
     metrics["grid"] = grid.to_dict(orient="records")
@@ -89,7 +89,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(10, 5))
     grid_plot = grid.assign(setting=lambda g: "lr=" + g.learning_rate.astype(str) + ", trees=" + g.n_estimators.astype(str))
     sns.barplot(data=grid_plot, x="max_depth", y="cv_pr_auc", hue="setting", ax=ax)
-    ax.axhline(deep_cv.mean(), color="red", linestyle="--", label=f"max_depth=6 reference ({deep_cv.mean():.3f})")
+    ax.axhline(deep_cv.mean(), color="red", linestyle="--", label=f"max_depth={cfg.XGB_REPORT_REFERENCE_DEPTH} reference ({deep_cv.mean():.3f})")
     ax.set_ylim(grid.cv_pr_auc.min() - 0.01, grid.cv_pr_auc.max() + 0.005)
     ax.set_title(f"Cross-validated PR-AUC by Hyperparameter Setting (training set, {cv.n_splits} time-ordered folds)")
     ax.set_xlabel("max_depth")
@@ -111,7 +111,7 @@ def main() -> None:
     metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     metrics["threshold_cv_mcc"] = float(model.best_score_)
     metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
+    metrics["at_default_threshold"] = scores_at(y_test, proba, cfg.DEFAULT_THRESHOLD)
     cm = confusion_matrix(y_test, pred)
     metrics["confusion_matrix"] = cm.tolist()
 
@@ -130,7 +130,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.plot(rec, prec, label=f"XGBoost (PR-AUC = {metrics['test']['pr_auc']:.3f})")
     ax.axhline(y_test.mean(), color="grey", linestyle="--", label=f"Random classifier ({y_test.mean():.3f})")
-    for t, marker, name in [(threshold, "o", f"Tuned threshold {threshold:.3f}"), (0.5, "s", "Default threshold 0.5")]:
+    for t, marker, name in [(threshold, "o", f"Tuned threshold {threshold:.3f}"), (cfg.DEFAULT_THRESHOLD, "s", f"Default threshold {cfg.DEFAULT_THRESHOLD}")]:
         s = scores_at(y_test, proba, t)
         ax.plot(s["recall"], s["precision"], marker, markersize=9, label=f"{name}")
     ax.set_title("Precision-Recall Curve (test set)")
@@ -156,7 +156,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(10, 5))
     for col in ["precision", "recall", "f1", "mcc"]:
         ax.plot(curve.threshold, curve[col], label=col.upper() if col == "mcc" else col.capitalize())
-    ax.axvline(0.5, color="grey", linestyle=":", label="Default 0.5")
+    ax.axvline(cfg.DEFAULT_THRESHOLD, color="grey", linestyle=":", label=f"Default {cfg.DEFAULT_THRESHOLD}")
     ax.axvline(threshold, color="red", linestyle="--", label=f"Tuned (CV MCC) {threshold:.3f}")
     ax.set_title("Metrics vs Decision Threshold (test set)")
     ax.set_xlabel("Decision threshold")
@@ -209,8 +209,8 @@ def main() -> None:
             (raw["high_temperature_flag"] == 1) | (raw["high_vibration_flag"] == 1),
             raw["temperature"].isna() & raw["anomaly_flag"],
         ],
-        ["Extreme reading (>90°C or >80 mm/s)", "Anomaly hidden by missing temperature"],
-        default="No sensor signal",
+        [rp.EXTREME, rp.HIDDEN],
+        default=rp.NO_SIGNAL,
     )
     case = pd.Series(case, index=X_test.index)
     positives = y_test == 1
@@ -219,7 +219,7 @@ def main() -> None:
         .groupby("case")["caught"].agg(maintenance_cases="size", caught="sum")
     )
     by_case["recall"] = by_case["caught"] / by_case["maintenance_cases"]
-    by_case = by_case.reindex(["Extreme reading (>90°C or >80 mm/s)", "Anomaly hidden by missing temperature", "No sensor signal"])
+    by_case = by_case.reindex([rp.EXTREME, rp.HIDDEN, rp.NO_SIGNAL])
     metrics["recall_by_case"] = by_case.reset_index().to_dict(orient="records")
     false_pos = (pred == 1) & (y_test.values == 0)
     metrics["false_positives"] = int(false_pos.sum())
@@ -242,19 +242,20 @@ def main() -> None:
         leaky[col] = leaky[col].cat.codes
     leaky["anomaly_flag"] = leaky["anomaly_flag"].astype(int)
     # Same class balancing as the real model, so the comparison differs only in the inputs.
-    leak_model = XGBClassifier(max_depth=3, n_estimators=200, learning_rate=0.05, scale_pos_weight=spw,
-                               random_state=config.random_state, n_jobs=-1)
+    leak_model = XGBClassifier(max_depth=config.max_depth, n_estimators=config.n_estimators,
+                               learning_rate=config.learning_rate, scale_pos_weight=spw,
+                               random_state=config.random_state, n_jobs=config.n_jobs)
     leak_model.fit(leaky.loc[X_train.index], y_train)
     leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
     metrics["leaky_model"] = {
         "pr_auc": average_precision_score(y_test, leak_proba),
         "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
+        **scores_at(y_test, leak_proba, cfg.DEFAULT_THRESHOLD),
     }
 
-    with open(os.path.join(OUT_DIR, "xgboost_metrics.json"), "w", encoding="utf-8") as f:
+    with open(cfg.XGB_METRICS_FILE, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2, default=float)
-    print(f"Metrics written to {OUT_DIR}/xgboost_metrics.json")
+    print(f"Metrics written to {cfg.XGB_METRICS_FILE}")
 
 
 if __name__ == "__main__":

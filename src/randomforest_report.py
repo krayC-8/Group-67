@@ -32,10 +32,8 @@ import train_randomforest as trf
 import utils as u
 from evaluate import scores_at
 
-OUT_DIR = "docs/RandomForest"
-FIG_DIR = os.path.join(OUT_DIR, "randomforest_figures")
+FIG_DIR = cfg.RF_FIGURE_DIR
 NAME = "Random forest"
-SCORING = "average_precision"  # = PR AUC, the same tuning metric as the other two models
 
 
 def impurity_importance(model: Pipeline) -> pd.Series:
@@ -55,7 +53,7 @@ def main() -> None:
     pipe = data_pipeline.DataPipeline()   # one load + clean, shared by every section below
     X_train, X_test, y_train, y_test = pipe.split
     features = cfg.LIST_NUMERIC_FEATURES   # machine_id is loaded but dropped by default (see train_randomforest.py)
-    cv = u.make_cv()   # the same time-ordered folds as train_randomforest.py
+    cv = u.make_cv(cfg.RF_CV_FOLDS)   # the same time-ordered folds as train_randomforest.py
     metrics["data"] = rp.data_summary(X_train, X_test, y_test, features)
 
     # ---------------------------------------------------------------- 1. hyperparameter grid
@@ -64,7 +62,7 @@ def main() -> None:
     print("Grid search (min_samples_leaf x machine_id) ...")
     search = GridSearchCV(
         trf.build_randomforest_model(), trf.PARAM_GRID,
-        scoring=SCORING, cv=cv, n_jobs=1,   # the forest itself already uses every core
+        scoring=cfg.RF_TUNE_SCORING, cv=cv, n_jobs=cfg.RF_CV_N_JOBS,
     ).fit(X_train, y_train)
     grid = pd.DataFrame(search.cv_results_)
     grid = pd.DataFrame({
@@ -103,7 +101,7 @@ def main() -> None:
     metrics["test"]["accuracy"] = float(accuracy_score(y_test, pred))
     metrics["threshold_cv_mcc"] = float(model.best_score_)
     metrics["at_tuned_threshold"] = scores_at(y_test, proba, threshold)
-    metrics["at_default_threshold"] = scores_at(y_test, proba, 0.5)
+    metrics["at_default_threshold"] = scores_at(y_test, proba, cfg.DEFAULT_THRESHOLD)
 
     metrics["confusion_matrix"] = rp.plot_confusion_matrix(y_test, pred, threshold, FIG_DIR)
     rp.plot_pr_curve(y_test, proba, threshold, metrics["test"]["pr_auc"], NAME, FIG_DIR)
@@ -114,7 +112,7 @@ def main() -> None:
     # ---------------------------------------------------------------- 3. feature importance
     imp = impurity_importance(u.find_pipeline(model))
     perm = evaluate.report_permutation_importance(
-        model, X_test, y_test, scoring=SCORING, random_state=cfg.RANDOM_STATE,
+        model, X_test, y_test, scoring=cfg.RF_TUNE_SCORING, random_state=cfg.RANDOM_STATE,
     )
     metrics["impurity_importance"] = imp.sort_values(ascending=False).to_dict()
     metrics["permutation_importance"] = perm["perm_mean"].to_dict()
@@ -139,19 +137,21 @@ def main() -> None:
     # ---------------------------------------------------------------- 5. why the leakage guard exists
     leaky = rp.leaky_frame(pipe.cleaned, cfg.LIST_NUMERIC_FEATURES)
     leak_model = Pipeline([
-        ("impute", SimpleImputer(strategy="median")),
-        ("clf", RandomForestClassifier(n_estimators=200, min_samples_leaf=5, class_weight="balanced",
-                                       n_jobs=-1, random_state=cfg.RANDOM_STATE)),
+        ("impute", SimpleImputer(strategy=cfg.RF_IMPUTE_STRATEGY)),
+        ("clf", RandomForestClassifier(n_estimators=cfg.RF_N_ESTIMATORS,
+                                       min_samples_leaf=cfg.RF_REPORT_LEAK_MIN_SAMPLES_LEAF,
+                                       class_weight=cfg.RF_CLASS_WEIGHT, n_jobs=cfg.RF_N_JOBS,
+                                       random_state=cfg.RANDOM_STATE)),
     ])
     leak_model.fit(leaky.loc[X_train.index], y_train)
     leak_proba = leak_model.predict_proba(leaky.loc[X_test.index])[:, 1]
     metrics["leaky_model"] = {
         "pr_auc": average_precision_score(y_test, leak_proba),
         "roc_auc": roc_auc_score(y_test, leak_proba),
-        **scores_at(y_test, leak_proba, 0.5),
+        **scores_at(y_test, leak_proba, cfg.DEFAULT_THRESHOLD),
     }
 
-    rp.write_metrics(metrics, os.path.join(OUT_DIR, "randomforest_metrics.json"))
+    rp.write_metrics(metrics, cfg.RF_METRICS_FILE)
 
 
 if __name__ == "__main__":
