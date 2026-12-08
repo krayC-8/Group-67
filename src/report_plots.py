@@ -137,20 +137,30 @@ def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: 
 
     Shows the shape the model learned per feature, e.g. a step at 90°C. Computed by hand
     rather than with sklearn's partial_dependence so missing temperatures in the other
-    rows are passed through unchanged.
+    rows are passed through unchanged. 0/1 columns (the threshold flags, temperature_missing)
+    are only set to 0 and 1, since values in between never occur.
     """
     sample = X_train.sample(n=min(n_rows, len(X_train)), random_state=random_state)
     effects = {}
     fig, axes = plt.subplots(1, len(features), figsize=(4 * len(features), 4), sharey=True)
     for ax, col in zip(np.atleast_1d(axes), features):
-        values = np.linspace(X_train[col].quantile(0.001), X_train[col].max(), n_points)
+        binary = set(X_train[col].dropna().unique()) <= {0, 1}
+        if binary:
+            values = np.array([0.0, 1.0])
+        else:
+            values = np.linspace(X_train[col].quantile(0.001), X_train[col].max(), n_points)
         avg = []
         for v in values:
             swept = sample.copy()
             swept[col] = v
             avg.append(float(model.predict_proba(swept)[:, 1].mean()))
         effects[col] = {"values": values.tolist(), "avg_proba": avg}
-        ax.plot(values, avg)
+        if binary:
+            ax.plot(values, avg, "o-")
+            ax.set_xticks([0, 1])
+            ax.set_xlim(-0.3, 1.3)
+        else:
+            ax.plot(values, avg)
         ax.set_title(col)
         ax.set_xlabel(col)
     np.atleast_1d(axes)[0].set_ylabel("Average predicted probability")
@@ -161,10 +171,10 @@ def plot_feature_effects(model, X_train: pd.DataFrame, features: list, fig_dir: 
 
 def recall_by_case(X_test: pd.DataFrame, y_test: pd.Series, pred: np.ndarray, fig_dir: str) -> dict:
     """Split the test-set maintenance cases by whether the sensors show them, and plot recall per group."""
-    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False).loc[X_test.index]
+    raw = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH)).loc[X_test.index]
     case = np.select(
         [
-            (raw["temperature"] > 90) | (raw["vibration"] > 80),
+            (raw["high_temperature_flag"] == 1) | (raw["high_vibration_flag"] == 1),
             raw["temperature"].isna() & raw["anomaly_flag"],
         ],
         [EXTREME, HIDDEN],
@@ -202,7 +212,7 @@ def leaky_frame(numeric_features: list) -> pd.DataFrame:
 
     Deliberately bypasses data_pipeline.check_no_leakage, to show what the guard prevents.
     """
-    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH), impute=False)
+    full = data_pipeline.run_clean(data_pipeline.load_file(cfg.FILEPATH))
     leaky = full[numeric_features + sorted(data_pipeline.LEAKY_COLUMNS)].copy()
     for col in ["machine_status", "failure_type"]:
         leaky[col] = leaky[col].cat.codes
