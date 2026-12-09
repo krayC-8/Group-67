@@ -51,7 +51,7 @@ import utils as u
 
 @dataclass
 class LogRegConfig:
-    """All settings for the logistic regression pipeline, in one place.
+    """All SETTINGS for the logistic regression pipeline, in one place.
 
     The defaults come from the LOGREG_ settings in config.py (documented there); edit them
     there. Pass values here only to change a single run (the command-line options do this).
@@ -90,7 +90,7 @@ class LogRegConfig:
     # --- output ---
     save_model_path: str | None = field(default_factory=lambda: u.model_path("Logistic regression"))  # None = do not save
 
-
+# builds the preprocessing for the columns
 def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
     """ Impute, (spline-)transform and scale numeric columns; one-hot encode categorical columns.
 
@@ -100,10 +100,11 @@ def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
         spline step, which adds no value for binary columns. A cleaner design would spline
         only the sensor columns and pass the flags through unchanged."""
     numeric_steps = [
-        ("impute", SimpleImputer(strategy=config.impute_strategy, add_indicator=config.add_missing_indicator)),
+        #fills missing vlaues with the median
+        ("impute", SimpleImputer(strategy=config.impute_strategy, add_indicator=config.add_missing_indicator)), 
     ]
     if config.use_splines:
-        numeric_steps.append(("splines", SplineTransformer(
+        numeric_steps.append(("splines", SplineTransformer( #turns each feature into curve pieces, so the model can learn bends and steps.
             n_knots=config.spline_n_knots,
             degree=config.spline_degree,
             extrapolation=config.spline_extrapolation,
@@ -116,11 +117,15 @@ def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
         transformers.append(
             ("cat", OneHotEncoder(handle_unknown="ignore"), config.categorical_features)
         )
-    return ColumnTransformer(transformers)
+    return ColumnTransformer(transformers) # applies different steps to different columns.
 
 
 def build_logreg_model(config: LogRegConfig | None = None) -> Pipeline:
-    """Preprocessing followed by a logistic regression, as one sklearn Pipeline."""
+    """Preprocessing followed by a logistic regression, joined together into one sklearn pipeline
+    
+       Raw data goes in and predictions come out, and the median is only learned from training data, 
+       which prevents data leakage.
+    """
     config = config or LogRegConfig()
     clf = LogisticRegression(
         C=config.C,
@@ -155,7 +160,12 @@ def fit_model(config: LogRegConfig, X_train: pd.DataFrame, y_train: pd.Series) -
 
 
 def run_train(config: LogRegConfig | None = None) -> BaseEstimator:
-    """Load the data, fit the model and print its test-set evaluation."""
+    """Load the data, fit the model and print its test-set evaluation.
+       
+       Reason: maintenance data is time-ordered, so training on the past and testing on the future avoids leaking 
+       the future into training.
+        
+    """
     config = config or LogRegConfig()
     # Missing values are still NaN here; the pipeline imputes them after the split.
     X_train, X_test, y_train, y_test = data_pipeline.load_train_test()
