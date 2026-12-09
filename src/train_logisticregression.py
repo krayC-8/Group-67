@@ -55,6 +55,9 @@ class LogRegConfig:
 
     The defaults come from the LOGREG_ settings in config.py (documented there); edit them
     there. Pass values here only to change a single run (the command-line options do this).
+    
+    Why a dataclass: all settings are in one object, so one run can change a value
+    without editing the code, and defaults come from config.py (single source of truth).
     """
 
     # --- features ---
@@ -75,7 +78,7 @@ class LogRegConfig:
     class_weight: str | None = cfg.LOGREG_CLASS_WEIGHT
     max_iter: int = cfg.LOGREG_MAX_ITER
 
-    # --- tuning (cross-validation on the training set only) ---
+    # --- tuning (cross-validation on the training set only) ---    
     tune: bool = cfg.LOGREG_TUNE
     param_grid: dict = field(default_factory=lambda: copy.deepcopy(cfg.LOGREG_PARAM_GRID))
     tune_scoring: str = cfg.LOGREG_TUNE_SCORING
@@ -89,7 +92,13 @@ class LogRegConfig:
 
 
 def build_preprocessor(config: LogRegConfig) -> ColumnTransformer:
-    """Impute, (spline-)transform and scale numeric columns; one-hot encode categorical columns."""
+    """ Impute, (spline-)transform and scale numeric columns; one-hot encode categorical columns.
+
+        Why splines: the EDA showed a step-shaped effect (jump at temperature > 90 or
+        |vibration| > 80), which a straight line per feature cannot capture.
+        Known limitation: the imputer's 0/1 "was missing" columns also pass through the
+        spline step, which adds no value for binary columns. A cleaner design would spline
+        only the sensor columns and pass the flags through unchanged."""
     numeric_steps = [
         ("impute", SimpleImputer(strategy=config.impute_strategy, add_indicator=config.add_missing_indicator)),
     ]
@@ -119,11 +128,15 @@ def build_logreg_model(config: LogRegConfig | None = None) -> Pipeline:
         max_iter=config.max_iter,
         random_state=config.random_state,
     )
+    # Why one Pipeline: imputation and scaling are learned from training rows only, so
+    # test data never leaks in. Cross-validation also re-fits them correctly in every fold.
     return Pipeline([("preprocess", build_preprocessor(config)), ("clf", clf)])
 
 
 def _param_grid_for(config: LogRegConfig) -> dict:
-    """Drop grid entries for steps the config switched off (e.g. spline knots without splines)."""
+    """Drop grid entries for steps the config switched off (e.g. spline knots without splines).
+    
+    Reason: if splines are off, grid entries for them would make the search crash."""
     if config.use_splines:
         return config.param_grid
     return {k: v for k, v in config.param_grid.items() if "__splines__" not in k}
@@ -188,3 +201,4 @@ def parse_args(argv: list[str] | None = None) -> LogRegConfig:
 
 if __name__ == "__main__":
     model = run_train(parse_args())
+"""Runs training only when the file is executed directly, not when it is imported."""
